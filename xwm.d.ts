@@ -343,6 +343,7 @@ export interface SavedWindowEntry extends WindowState {
 export interface LayoutPayload {
   version: number;
   windows: SavedWindowEntry[];
+  appRects?: Record<string, WindowRect & { mode?: 'normal' | 'maximized' }>;
 }
 
 export interface DesktopSnapshotWindow {

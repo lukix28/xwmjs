@@ -1249,3 +1249,121 @@ test('custom desktop backgrounds: color + uploaded image data URI persistence, s
     env1.cleanup();
   }
 });
+
+test('layout persistence preserves empty desktop, remembered closed-app bounds, focus z-order, and clock on dock-menu close', () => {
+  const storage = createMemoryStorage();
+  const env1 = installDomGlobals();
+  const wm1 = createDesktop(env1.document.body, {
+    storage,
+    storageKey: 'window_state_persist_test',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    wm1.getElements().workspace._setMockRect(1200, 800);
+    wm1
+      .registerApp({
+        id: 'alpha',
+        title: 'Alpha',
+        defaultRect: { x: 20, y: 20, w: 320, h: 220 },
+      })
+      .registerApp({
+        id: 'beta',
+        title: 'Beta',
+        defaultRect: { x: 80, y: 80, w: 360, h: 240 },
+      });
+
+    wm1.restoreLayout(['alpha', 'beta']);
+    const alpha = wm1.getWindow('alpha');
+    const beta = wm1.getWindow('beta');
+    assert.ok(alpha && beta);
+
+    // Move & resize alpha, focus alpha above beta (z-order focus save), then verify across reload
+    alpha.setRect({ x: 340, y: 150, w: 480, h: 310 });
+    wm1.focus('beta');
+    wm1.focus('alpha');
+    wm1.destroy();
+
+    const env2 = installDomGlobals();
+    const wm2 = createDesktop(env2.document.body, {
+      storage,
+      storageKey: 'window_state_persist_test',
+      saveDebounceMs: 0,
+    });
+    wm2.getElements().workspace._setMockRect(1200, 800);
+    wm2
+      .registerApp({
+        id: 'alpha',
+        title: 'Alpha',
+        defaultRect: { x: 20, y: 20, w: 320, h: 220 },
+      })
+      .registerApp({
+        id: 'beta',
+        title: 'Beta',
+        defaultRect: { x: 80, y: 80, w: 360, h: 240 },
+      });
+
+    assert.equal(wm2.restoreLayout(['alpha', 'beta']), true);
+    assert.equal(wm2.getSnapshot().focusedId, 'alpha');
+    assert.deepEqual(wm2.getRect('alpha'), { x: 340, y: 150, w: 480, h: 310 });
+
+    // Open beta dock menu, close beta -> clock timer remains intact and desktop closes cleanly to empty
+    const betaHandleBtn = wm2.getWindow('beta').el.querySelector('[data-xwm-act="move"]');
+    betaHandleBtn.click();
+    assert.ok(wm2.getWindow('beta').el.querySelector('[data-xwm-dock-menu="beta"]'));
+    let timerCleared = false;
+    const origClearInterval = globalThis.clearInterval;
+    globalThis.clearInterval = (id) => {
+      timerCleared = true;
+      return origClearInterval(id);
+    };
+    try {
+      wm2.close('beta');
+      assert.equal(timerCleared, false, 'Closing a window with dock menu open must not clear clock interval');
+    } finally {
+      globalThis.clearInterval = origClearInterval;
+    }
+
+    // Close remaining window alpha -> empty desktop must persist across reload instead of reopening defaults!
+    wm2.close('alpha');
+    assert.equal(wm2.getSnapshot().windows.length, 0);
+    wm2.destroy();
+
+    const env3 = installDomGlobals();
+    const wm3 = createDesktop(env3.document.body, {
+      storage,
+      storageKey: 'window_state_persist_test',
+      saveDebounceMs: 0,
+    });
+    wm3.getElements().workspace._setMockRect(1200, 800);
+    wm3
+      .registerApp({
+        id: 'alpha',
+        title: 'Alpha',
+        defaultRect: { x: 20, y: 20, w: 320, h: 220 },
+      })
+      .registerApp({
+        id: 'beta',
+        title: 'Beta',
+        defaultRect: { x: 80, y: 80, w: 360, h: 240 },
+      });
+
+    assert.equal(wm3.restoreLayout(['alpha', 'beta']), true);
+    assert.equal(wm3.getSnapshot().windows.length, 0);
+
+    // Reopening previously closed alpha remembers its saved size & position!
+    const reopenedAlpha = wm3.open('alpha');
+    assert.deepEqual(reopenedAlpha.getRect(), { x: 340, y: 150, w: 480, h: 310 });
+
+    // Reset layout clears remembered bounds and restores defaults cleanly
+    wm3.resetLayout(['alpha', 'beta']);
+    assert.equal(wm3.getSnapshot().windows.length, 2);
+    assert.deepEqual(wm3.getRect('alpha'), { x: 20, y: 20, w: 320, h: 220 });
+
+    wm3.destroy();
+    env3.cleanup();
+    env2.cleanup();
+  } finally {
+    env1.cleanup();
+  }
+});

@@ -423,6 +423,7 @@ export class XWindowManager extends EventTarget {
   #apps = new Map();
   #webApps = new Map();
   #windows = new Map();
+  #lastAppRects = new Map();
   #bindings = new Map();
   #telemetryCache = new Map();
   #trayTeardowns = [];
@@ -1024,19 +1025,32 @@ export class XWindowManager extends EventTarget {
       } while (this.#windows.has(winId));
     }
 
-    const hasExplicitCoords =
-      overrides.x !== undefined || overrides.y !== undefined;
-    const offset = hasExplicitCoords
-      ? 0
-      : (this.#windows.size % 6) * this.#cascadeOffset;
+    const remembered = this.#lastAppRects.get(appId) || null;
+    const hasExplicitRect =
+      overrides.x !== undefined ||
+      overrides.y !== undefined ||
+      overrides.w !== undefined ||
+      overrides.h !== undefined;
+    const baseRect = !hasExplicitRect && remembered ? remembered : app.defaultRect;
+    const existingSameApp = [...this.#windows.values()].filter(
+      (w) => w.state.appId === appId
+    ).length;
+    const shouldCascade =
+      overrides.x === undefined &&
+      overrides.y === undefined &&
+      (!remembered || existingSameApp > 0);
+    const offset = shouldCascade
+      ? (remembered ? existingSameApp % 6 : this.#windows.size % 6) *
+        this.#cascadeOffset
+      : 0;
 
     this.#syncBounds();
     const rect = this.#clampRect(
       {
-        x: (overrides.x ?? app.defaultRect.x) + offset,
-        y: (overrides.y ?? app.defaultRect.y) + offset,
-        w: overrides.w ?? app.defaultRect.w,
-        h: overrides.h ?? app.defaultRect.h,
+        x: (overrides.x ?? baseRect.x) + offset,
+        y: (overrides.y ?? baseRect.y) + offset,
+        w: overrides.w ?? baseRect.w,
+        h: overrides.h ?? baseRect.h,
       },
       app
     );
@@ -1044,10 +1058,17 @@ export class XWindowManager extends EventTarget {
     const requestedMode =
       overrides.mode === 'minimized' || overrides.mode === 'maximized'
         ? overrides.mode
-        : 'normal';
+        : overrides.mode === 'normal'
+          ? 'normal'
+          : !hasExplicitRect && remembered?.mode === 'maximized'
+            ? 'maximized'
+            : 'normal';
     const prevMode =
       overrides.prevMode === 'maximized' ? 'maximized' : 'normal';
-    const restoreRect = this.#clampRect(overrides.restoreRect || rect, app);
+    const restoreRect = this.#clampRect(
+      overrides.restoreRect || (!hasExplicitRect && remembered ? remembered : rect),
+      app
+    );
 
     const state = {
       id: winId,
@@ -1146,17 +1167,12 @@ export class XWindowManager extends EventTarget {
 
     if (this.#openDockMenu?.winId === winId) {
       this.#closeDockMenu();
-    this.#setTrayMenuOpen(false);
-    this.closeContextMenu(false);
-
-    if (this.#clockTimer !== null) {
-      clearInterval(this.#clockTimer);
-      this.#clockTimer = null;
-    }
     }
 
     win.cancelInteraction?.();
     win.ac.abort();
+
+    this.#recordAppRect(win);
 
     if (typeof win.cleanup === 'function') {
       win.cleanup();
@@ -1239,6 +1255,7 @@ export class XWindowManager extends EventTarget {
         hook(win.body, win.ctx);
       }
       this.#emit('window:focus', { winId, appId: win.state.appId });
+      this.saveLayout();
     }
 
     return true;
@@ -1297,6 +1314,7 @@ export class XWindowManager extends EventTarget {
       if (next) this.focus(next.state.id);
     }
 
+    this.#recordAppRect(win);
     this.#emit('window:mode', {
       winId,
       appId: win.state.appId,
@@ -1391,6 +1409,7 @@ export class XWindowManager extends EventTarget {
       win.state.restoreRect = { ...next };
     }
     this.#applyGeometry(win);
+    this.#recordAppRect(win);
 
     const moved = next.x !== prev.x || next.y !== prev.y;
     const resized = next.w !== prev.w || next.h !== prev.h;
@@ -1577,6 +1596,7 @@ export class XWindowManager extends EventTarget {
         this.#applyGeometry(win);
         this.#syncWindowControlStates(win);
         this.#notifyResize(win);
+        this.#recordAppRect(win);
       });
     } finally {
       this.#suppressSave = false;
@@ -1628,6 +1648,7 @@ export class XWindowManager extends EventTarget {
         this.#applyGeometry(win);
         this.#syncWindowControlStates(win);
         this.#notifyResize(win);
+        this.#recordAppRect(win);
         this.focus(win.state.id);
       });
     } finally {
@@ -1760,9 +1781,12 @@ export class XWindowManager extends EventTarget {
 
   /**
    * Serialize the current window layout and optional per-app state.
-   * @returns {{ version: number, windows: Array<object> }}
+   * @returns {{ version: number, windows: Array<object>, appRects: Record<string, object> }}
    */
   exportLayout() {
+    for (const win of this.#windows.values()) {
+      this.#recordAppRect(win);
+    }
     return {
       version: STORAGE_VERSION,
       windows: [...this.#windows.values()].map((win) => {
@@ -1775,6 +1799,9 @@ export class XWindowManager extends EventTarget {
         }
         return saved;
       }),
+      appRects: Object.fromEntries(
+        [...this.#lastAppRects.entries()].map(([k, v]) => [k, { ...v }])
+      ),
     };
   }
 
@@ -1811,12 +1838,34 @@ export class XWindowManager extends EventTarget {
   importLayout(payload, fallbackAppIds = []) {
     this.#assertAlive();
     let restoredAny = false;
-
-    if (
+    const isValidPayload = Boolean(
       payload &&
-      payload.version === STORAGE_VERSION &&
-      Array.isArray(payload.windows)
-    ) {
+        payload.version === STORAGE_VERSION &&
+        Array.isArray(payload.windows)
+    );
+
+    if (isValidPayload) {
+      this.#lastAppRects.clear();
+      if (payload.appRects && typeof payload.appRects === 'object') {
+        for (const [id, r] of Object.entries(payload.appRects)) {
+          if (
+            r &&
+            Number.isFinite(r.x) &&
+            Number.isFinite(r.y) &&
+            Number.isFinite(r.w) &&
+            Number.isFinite(r.h)
+          ) {
+            this.#lastAppRects.set(id, {
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+              w: Math.round(r.w),
+              h: Math.round(r.h),
+              mode: r.mode === 'maximized' ? 'maximized' : 'normal',
+            });
+          }
+        }
+      }
+
       const sorted = [...payload.windows].sort(
         (a, b) => (a?.zIndex ?? 0) - (b?.zIndex ?? 0)
       );
@@ -1845,6 +1894,7 @@ export class XWindowManager extends EventTarget {
             win.el.dataset.mode = win.state.mode;
             this.#applyGeometry(win);
             this.#syncWindowControlStates(win);
+            this.#recordAppRect(win);
           }
           restoredAny = true;
         }
@@ -1853,7 +1903,10 @@ export class XWindowManager extends EventTarget {
       }
     }
 
-    if (!restoredAny && Array.isArray(fallbackAppIds)) {
+    const emptyDesktopSaved = isValidPayload && payload.windows.length === 0;
+    const restored = restoredAny || emptyDesktopSaved;
+
+    if (!restored && Array.isArray(fallbackAppIds)) {
       this.#suppressSave = true;
       try {
         for (const id of fallbackAppIds) {
@@ -1870,11 +1923,11 @@ export class XWindowManager extends EventTarget {
     }
 
     this.#emit('layout:restore', {
-      restored: restoredAny,
+      restored,
       count: this.#windows.size,
     });
     this.saveLayout({ immediate: true });
-    return restoredAny;
+    return restored;
   }
 
   /**
@@ -1952,6 +2005,7 @@ export class XWindowManager extends EventTarget {
       for (const id of [...this.#windows.keys()]) {
         this.close(id, { force: true });
       }
+      this.#lastAppRects.clear();
       for (const id of resolvedDefaults) {
         this.open(id);
       }
@@ -2839,6 +2893,7 @@ export class XWindowManager extends EventTarget {
     this.#customTeardowns = [];
     this.#iconElements.clear();
     this.#iconPositions.clear();
+    this.#lastAppRects.clear();
     this.#pinnedIcons.clear();
     this.#hiddenIcons.clear();
     this.#bindings.clear();
@@ -3345,6 +3400,7 @@ export class XWindowManager extends EventTarget {
             state.y = clamped.y;
             state.restoreRect = { ...clamped };
             this.#applyGeometry(win);
+            this.#recordAppRect(win);
             this.#emit('window:move', {
               winId: state.id,
               appId: state.appId,
@@ -3440,6 +3496,7 @@ export class XWindowManager extends EventTarget {
             };
             el.classList.remove('is-dragging');
             this.#workspace.classList.remove('is-interacting');
+            this.#recordAppRect(win);
             this.#emit('window:move', {
               winId: state.id,
               appId: state.appId,
@@ -3624,6 +3681,7 @@ export class XWindowManager extends EventTarget {
               w: state.w,
               h: state.h,
             };
+            this.#recordAppRect(win);
             this.#emit('window:resize', {
               winId: state.id,
               appId: state.appId,
@@ -3758,6 +3816,28 @@ export class XWindowManager extends EventTarget {
     menuEl.remove();
     handleEl?.setAttribute('aria-expanded', 'false');
     this.#openDockMenu = null;
+  }
+
+  #recordAppRect(win) {
+    if (!win || !win.state) return;
+    const { state } = win;
+    const rr =
+      state.mode === 'normal'
+        ? { x: state.x, y: state.y, w: state.w, h: state.h }
+        : state.restoreRect;
+    if (!rr) return;
+    const openMode =
+      state.mode === 'maximized' ||
+      (state.mode === 'minimized' && state.prevMode === 'maximized')
+        ? 'maximized'
+        : 'normal';
+    this.#lastAppRects.set(state.appId, {
+      x: rr.x,
+      y: rr.y,
+      w: rr.w,
+      h: rr.h,
+      mode: openMode,
+    });
   }
 
   #applyGeometry(win) {
