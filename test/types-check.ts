@@ -1,0 +1,143 @@
+import {
+  createDesktop,
+  XWindowManager,
+  XWM_VERSION,
+  STORAGE_VERSION,
+  XWM_DESIGNS,
+  XWM_THEMES,
+  SYSTEM_APP_IDS,
+  type AppDefinition,
+  type DesignName,
+  type DesktopSnapshot,
+  type LayoutPayload,
+  type MountContext,
+  type WebAppEntry,
+  type WindowHandle,
+} from '../xwm.js';
+
+interface EditorProps {
+  initialPath: string;
+}
+
+interface EditorState {
+  draft: string;
+}
+
+const versionCheck: string = XWM_VERSION;
+const storageVerCheck: number = STORAGE_VERSION;
+void versionCheck;
+void storageVerCheck;
+
+const wm: XWindowManager = createDesktop(document.body, {
+  theme: 'dark',
+  design: 'nyancat',
+  panelPosition: 'bottom',
+  fullscreen: true,
+  systemApps: true,
+  proxyUrl: '/__xwm_proxy',
+  showTrayMenu: true,
+  showClock: true,
+  clockFormat: '24h',
+  defaultApps: ['editor'],
+  contextMenu: true,
+  storageKey: 'ts_check_v1',
+  trayBadges: [
+    {
+      label: 'RTT',
+      telemetryKey: 'rtt',
+      initialValue: '--ms',
+      format: (v) => String(v),
+    },
+  ],
+  trayActions: [
+    {
+      id: 'tile',
+      label: 'TILE',
+      title: 'Tile windows',
+      onClick: (mgr) => mgr.tileWindows('grid'),
+    },
+  ],
+});
+
+const editorApp: AppDefinition<EditorProps, EditorState> = {
+  id: 'editor',
+  title: 'Config Editor',
+  category: 'CFG',
+  icon: 'https://example.com/favicon.ico',
+  defaultRect: { x: 20, y: 20, w: 480, h: 320 },
+  singleton: false,
+  serializeState: (body) => ({
+    draft: body.textContent ?? '',
+  }),
+  onMount(body: HTMLElement, ctx: MountContext<EditorProps, EditorState>) {
+    const label = document.createElement('span');
+    label.textContent = ctx.props?.initialPath ?? ctx.savedState?.draft ?? '';
+    body.appendChild(label);
+
+    ctx.bindTelemetry<number>('cpu', label, {
+      format: (n) => `${n.toFixed(1)}%`,
+    });
+    ctx.onResize((_el, metrics) => {
+      void metrics.width;
+      void metrics.mode;
+    });
+    ctx.onBeforeClose(() => true);
+    ctx.signal.addEventListener('abort', () => {});
+
+    return () => {
+      label.remove();
+    };
+  },
+};
+
+wm.registerApp(editorApp);
+
+const handle: WindowHandle = wm.open('editor', {
+  props: { initialPath: '/etc/xwm.conf' },
+  savedState: { draft: 'ok' },
+});
+
+handle.snap('left');
+handle.setRect({ w: 520 });
+handle.setMode('normal');
+handle.focus();
+
+const off = wm.on('window:move', (ev) => {
+  const x: number = ev.detail.rect.x;
+  void x;
+});
+off();
+
+const layout: LayoutPayload = wm.exportLayout();
+wm.importLayout(layout, ['editor']);
+
+const snap: DesktopSnapshot = wm.getSnapshot();
+const curDesign: DesignName = snap.design;
+void curDesign;
+void XWM_DESIGNS;
+void XWM_THEMES;
+void SYSTEM_APP_IDS.SETTINGS;
+wm.setDesign('macos');
+wm.setPanelPosition('top');
+wm.setProxyUrl('/__xwm_proxy');
+const webPromise: Promise<WebAppEntry> = wm.addWebApp({
+  url: 'https://example.com',
+  open: false,
+});
+void webPromise;
+const offDesign = wm.on('design:change', (ev) => {
+  const next: DesignName = ev.detail.design;
+  void next;
+});
+offDesign();
+const offCtx = wm.on('contextmenu:open', (ev) => {
+  void ev.detail.kind;
+  void ev.detail.winId;
+});
+offCtx();
+wm.openContextMenu({ x: 100, y: 100, kind: 'desktop' });
+wm.closeContextMenu();
+void wm.getElements().clock;
+void wm.getElements().trayMenuBtn;
+void snap.focusedId;
+wm.destroy({ removeDom: true });

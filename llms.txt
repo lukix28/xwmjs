@@ -1,0 +1,119 @@
+# xwmjs (llms.txt)
+> Zero-dependency, compositor-accelerated X-Window desktop manager for native ES Modules (`xwm.js` + `xwm.css` + `xwm.d.ts`).
+
+## 1. Inclusion Paths
+- **Direct file copy / local ESM:** `<link rel="stylesheet" href="./xwm.css" />` + `import { createDesktop, XWindowManager } from './xwm.js';`
+- **CDN (jsDelivr):** `https://cdn.jsdelivr.net/npm/xwmjs@1.0.0/xwm.css` + `https://cdn.jsdelivr.net/npm/xwmjs@1.0.0/xwm.js`
+- **Package / Bundler:** `import { createDesktop, XWindowManager } from 'xwmjs';` + `import 'xwmjs/css';`
+- **TypeScript:** Types ship automatically via `./xwm.d.ts` (`exports["."].types`).
+
+## 2. Hard Engineering & UI Invariants
+1. **Zero external dependencies, zero build step.** Use native DOM APIs and standard ES Modules.
+2. **Zero `innerHTML` / `outerHTML` / `eval`.** Build app DOM via `document.createElement`, `textContent`, and `replaceChildren()` so Trusted Types and strict CSP never fail.
+3. **Zero visual kitsch in UI chrome.** Never insert emojis in window titles, buttons, or tray labels; use crisp ASCII (`APPS`, `::`, `_`, `[]`, `=`, `x`, `TILE`, `RESET`), `1px` borders, and monospace `tabular-nums`.
+4. **Never use `100vw`.** Fullscreen mode sets `width: 100%; height: 100dvh; overflow: hidden;` via `[data-xwm-fullscreen]`; window scrolling stays strictly inside `.xwm-body`.
+5. **Prevent leaks on close.** Bind telemetry via `ctx.bindTelemetry(key, el)` (auto-unbinds on close) and wire intervals/listeners/fetches to `ctx.signal` (`AbortSignal`).
+6. **Clean CSS cascade.** Library CSS lives inside `@layer xwm`. Use `@container xwm-window (min-width: ...)` inside app CSS to adapt to window width without JS resize observers.
+
+## 3. Public Exports & Core Signatures (`xwm.js`)
+- `XWM_VERSION`: `'1.0.0'`
+- `STORAGE_VERSION`: `1`
+- `XWM_THEMES`: `['dark', 'light', 'high-contrast']`
+- `XWM_DESIGNS`: `['industrial', 'classic', 'minimal', 'terminal', 'fluent', 'macos', 'retro-cde', 'nyancat']`
+- `SYSTEM_APP_IDS`: `{ SETTINGS: 'xwm:settings', APP_MANAGER: 'xwm:app-manager' }`
+- `createDesktop(target?, options?)` / `XWindowManager.mount(target?, options?) -> XWindowManager`
+  - `target`: `HTMLElement | string` (defaults to `document.body`)
+  - `options`: `{ theme?: ThemeName, design?: DesignName, panelPosition?: 'bottom'|'top', fullscreen?: boolean, systemApps?: boolean|{ settings?, appManager? }, proxyUrl?: string|null, showTrayMenu?: boolean, showClock?: boolean, clockFormat?: '24h'|'12h', defaultApps?: string[], onResetLayout?: (wm) => void, contextMenu?: boolean|ContextMenuBuilder, storageKey?: string, storage?: StorageAdapter|null, startLabel?: string, showStartButton?: boolean, showTaskbar?: boolean, showTray?: boolean, trayBadges?: Array<{ label?, telemetryKey, initialValue?, format? }>, trayActions?: Array<{ id?, label, title?, onClick?: (wm, ev) => void }>, minWidth?, minHeight?, cascadeOffset?, keyboardStep?, saveDebounceMs? }`
+- `new XWindowManager(config)` (Bring-Your-Own-DOM mode: `{ root?, workspace, panel?, taskbar?, startBtn?, startMenu?, tray?, announcer?, ...options }`)
+- **App Registry:** `registerApp(appDef): this`, `unregisterApp(appId, { closeOpen? }): boolean`, `getApps({ includeSystem? })`
+  - `appDef`: `{ id, title, category?, icon?, system?, url?, defaultRect?: { x?, y?, w?, h? }, minWidth?, minHeight?, maxWidth?, maxHeight?, singleton?: boolean, resizable?: boolean, draggable?: boolean, closable?: boolean, minimizable?: boolean, maximizable?: boolean, serializeState?: (body, ctx) => unknown, onMount?: (body, ctx) => void | (() => void), onResize?, onFocus?, onBlur?, onBeforeClose?, onDestroy? }`
+- **Web Apps & Proxy:** `await addWebApp({ url, title?, category?, icon?, useProxy?, open?, defaultRect? }): Promise<WebAppEntry>`, `registerWebApp(def)`, `removeWebApp(appId)`, `getWebApps()`, `setProxyUrl(url)`, `getProxyUrl()`
+- **Design & Appearance:** `setDesign(design)`, `getDesign()`, `setTheme(theme)`, `getTheme()`, `setPanelPosition('bottom'|'top')`, `getPanelPosition()`, `getAvailableDesigns()`, `getAvailableThemes()`
+- **Window Operations:** `open(appId, overrides?): WindowHandle`, `close(winId, { force? }): boolean`, `focus(winId): boolean`, `setMode(winId, 'normal'|'minimized'|'maximized')`, `toggleMinimize(winId)`, `toggleMaximize(winId)`, `setTitle(winId, title)`, `setRect(winId, partialRect)`, `getRect(winId)`, `getWindow(winId)`, `snapWindow(winId, zone)`
+  - `zone`: `'left'|'right'|'top'|'bottom'|'top-left'|'top-right'|'bottom-left'|'bottom-right'|'center'|'maximize'`
+- **Layouts:** `tileWindows(strategy?: 'grid'|'horizontal'|'vertical')`, `cascadeWindows(step?: number)`, `minimizeAll()`, `closeAll({ force? })`
+- **O(1) Telemetry:** `bindTelemetry(key, el, { format? }): () => void`, `pushTelemetry(key, val)`, `pushTelemetryBatch(record)`, `getTelemetry(key)`
+- **Persistence & State:** `exportLayout()`, `saveLayout({ immediate? })`, `importLayout(payload, fallbackAppIds?)`, `restoreLayout(fallbackAppIds?)`, `resetLayout(defaultAppIds?)`
+- **Theming, Menus, Events & Inspection:** `openContextMenu({ x, y, kind?, winId?, items? })`, `closeContextMenu()`, `getSnapshot()`, `getElements()`, `on(eventName, fn, opts): () => void`, `announce(msg)`, `destroy({ removeDom? })` (`Ctrl + Right-Click` always preserves the native browser context menu; right-clicks inside `.xwm-body` are never intercepted)
+- **Events (`CustomEvent.detail`):** `'app:register'`, `'app:unregister'`, `'window:open'`, `'window:beforeclose'` (cancelable), `'window:close'`, `'window:focus'`, `'window:blur'`, `'window:move'`, `'window:resize'`, `'window:mode'`, `'layout:tile'`, `'layout:save'`, `'layout:restore'`, `'telemetry:update'`, `'theme:change'`, `'design:change'`, `'panel:change'`, `'proxy:change'`, `'webapp:add'`, `'webapp:remove'`, `'contextmenu:open'`, `'destroy'`
+- **Dev/Test Server (`server.js` / `npm run serve`):** Zero-dependency Node HTTP server on `127.0.0.1:8080` exposing wildcard CORS, runtime metrics, & frame proxy routes: `GET /__xwm_proxy/health`, `GET /__xwm_proxy/metrics`, `GET /__xwm_proxy/meta?url=...`, `ALL /__xwm_proxy/frame?url=...`, `ALL /__xwm_proxy/raw?url=...`, and `/__xwm_proxy/https://...`. Local dev/test only.
+
+## 4. Canonical Copy-Paste Recipes
+
+### Recipe A: Zero-Boilerplate Desktop
+```html
+<link rel="stylesheet" href="./xwm.css" />
+<script type="module">
+  import { createDesktop } from './xwm.js';
+
+  const wm = createDesktop(document.body, {
+    theme: 'dark',
+    trayBadges: [{ label: 'RTT', telemetryKey: 'rtt', initialValue: '--ms' }],
+    trayActions: [{ label: 'TILE', onClick: () => wm.tileWindows('grid') }],
+  });
+
+  wm.registerApp({
+    id: 'status',
+    title: 'System Status',
+    category: 'SYS',
+    defaultRect: { x: 24, y: 24, w: 480, h: 300 },
+    onMount(body, ctx) {
+      const span = document.createElement('span');
+      body.appendChild(span);
+      ctx.bindTelemetry('rtt', span);
+    },
+  });
+
+  wm.restoreLayout(['status']);
+  wm.pushTelemetry('rtt', '1.2ms');
+</script>
+```
+
+### Recipe B: Telemetry-Bound Live App with `ctx.signal` Teardown
+```js
+wm.registerApp({
+  id: 'stream',
+  title: 'Metrics Stream',
+  category: 'NET',
+  singleton: false,
+  onMount(body, ctx) {
+    const out = document.createElement('strong');
+    body.appendChild(out);
+    ctx.bindTelemetry('cpu', out, { format: (v) => `${Number(v).toFixed(1)}%` });
+
+    const id = setInterval(() => {
+      ctx.pushTelemetry('cpu', 15 + Math.random() * 10);
+    }, 500);
+
+    ctx.signal.addEventListener('abort', () => clearInterval(id));
+  },
+});
+```
+
+### Recipe C: Container-Query Responsive Window Content
+```css
+/* Reacts to the individual window width, not the browser viewport */
+.grid-panel { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@container xwm-window (min-width: 480px) {
+  .grid-panel { grid-template-columns: repeat(3, 1fr); }
+}
+```
+
+## 5. Deterministic DOM Hooks (`data-xwm-*`) & `getSnapshot()`
+- `[data-xwm-root]` (`data-xwm-theme`, `data-xwm-design`, `data-xwm-fullscreen`, `data-xwm-panel-pos`)
+- `[data-xwm-workspace]`
+- `[data-xwm-panel]`, `[data-xwm-start-btn]`, `[data-xwm-start-menu]`, `[data-xwm-start-apps]`, `[data-xwm-start-system]`, `[data-xwm-taskbar]`, `[data-xwm-tray]`, `[data-xwm-tray-menu-btn]`, `[data-xwm-tray-menu]`, `[data-xwm-tray-clock]`, `[data-xwm-clock-time]`, `[data-xwm-clock-date]`, `[data-xwm-context-menu]`
+- `[data-xwm-start-app="<appId>"]` (default system entries: `xwm:settings`, `xwm:app-manager`)
+- `[data-xwm-design-choice="<design>"]`, `[data-xwm-theme-choice="<theme>"]`, `[data-xwm-panel-choice="bottom|top"]`
+- `[data-xwm-app-manager-form]`, `[data-xwm-web-app-list]`, `[data-xwm-installed-app="<appId>"]`
+- `[data-xwm-window="<winId>"]` (`data-xwm-app="<appId>"`, `data-mode="normal|minimized|maximized"`, `role="dialog"`)
+- `[data-xwm-body="<winId>"]`
+- `[data-xwm-act="move|min|max|close"]`, `[data-xwm-resize="n|s|e|w|ne|nw|se|sw"]`
+- `[data-xwm-task="<winId>"]`, `[data-xwm-dock-menu="<winId>"]`, `[data-xwm-announcer]`
+- `wm.getSnapshot()` returns JSON: `{ version, storageVersion, theme, design, panelPosition, proxyUrl, bounds: { width, height }, focusedId, apps: [...], webApps: [...], windows: [{ id, appId, title, x, y, w, h, zIndex, mode, prevMode, focused }], telemetry: {...} }`.
+
+## 6. Common Anti-Patterns to Avoid
+- Do NOT write `wm.bindTelemetry(k, el)` inside `onMount` without calling the returned `unbind` on close — use `ctx.bindTelemetry(k, el)` instead.
+- Do NOT set `overflow` on `.xwm-window` (breaks exterior resize handles and dock menu); scroll inside `.xwm-body` only.
+- Do NOT mutate `--xwm-x`/`--xwm-y`/`--xwm-w`/`--xwm-h` directly in JS; call `wm.setRect(winId, rect)` or `ctx.setRect(rect)` so clamped state, `onResize`, events, and persistence stay consistent.
+- Do NOT use `innerHTML` for untrusted app titles/content; `xwm.js` guarantees zero HTML string parsing.

@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>xwmjs Full Desktop Showcase</title>
+  <link rel="stylesheet" href="../xwm.css" />
+  <style>
+    .demo-mono {
+      font-family: var(--xwm-font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .demo-fleet-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .demo-card {
+      border: 1px solid var(--xwm-border-subtle);
+      background: var(--xwm-bg-elevated);
+      padding: 8px;
+    }
+
+    .demo-card-meta {
+      display: none;
+      margin-top: 6px;
+      color: var(--xwm-text-muted);
+      font-size: 11px;
+    }
+
+    .demo-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 12px;
+    }
+
+    .demo-table th,
+    .demo-table td {
+      border: 1px solid var(--xwm-border-subtle);
+      padding: 5px 8px;
+      text-align: left;
+    }
+
+    .demo-col-extra {
+      display: none;
+    }
+
+    /* Container query reacts strictly to the window's own width */
+    @container xwm-window (min-width: 500px) {
+      .demo-fleet-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+      .demo-card-meta {
+        display: block;
+      }
+
+      .demo-col-extra {
+        display: table-cell;
+      }
+    }
+
+    .demo-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      height: 100%;
+    }
+
+    .demo-input,
+    .demo-textarea,
+    .demo-btn {
+      border: 1px solid var(--xwm-border-subtle);
+      background: var(--xwm-bg-elevated);
+      color: var(--xwm-text-primary);
+      font-family: var(--xwm-font-mono);
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+
+    .demo-btn {
+      cursor: pointer;
+    }
+
+    .demo-btn:hover {
+      border-color: var(--xwm-border-focus);
+    }
+
+    .demo-pre {
+      margin: 0;
+      font-family: var(--xwm-font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import { createDesktop } from '../xwm.js';
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    const wm = createDesktop(document.body, {
+      storageKey: 'xwm_full_desktop_v2',
+      defaultApps: ['metrics', 'logs', 'config', 'inspector'],
+      trayBadges: [
+        { label: 'FPS', telemetryKey: 'js_fps', initialValue: '--' },
+        { label: 'HEAP', telemetryKey: 'tray_heap', initialValue: '--' },
+        { label: 'SRV', telemetryKey: 'srv_rtt', initialValue: '--' },
+        { label: 'LOAD', telemetryKey: 'sys_load', initialValue: '--' },
+      ],
+    });
+
+    // 1. Singleton O(1) Telemetry + Container-Query Responsive Runtime Monitor
+    wm.registerApp({
+      id: 'metrics',
+      title: 'Runtime & Server Telemetry',
+      category: 'SYS',
+      defaultRect: { x: 16, y: 16, w: 620, h: 330 },
+      onMount(body, ctx) {
+        const wrap = el('div', 'demo-mono');
+
+        const hint = el(
+          'div',
+          null,
+          'Resize this window below/above 500px to trigger @container xwm-window layout adaptation.'
+        );
+        hint.style.cssText = 'color:var(--xwm-text-muted);font-size:11px;margin-bottom:8px;';
+
+        const cards = el('div', 'demo-fleet-grid');
+        const cardsConfig = [
+          { title: 'SERVER RTT', key: 'srv_rtt', meta: 'Live GET /__xwm_proxy/metrics' },
+          { title: 'NODE HEAP / RSS', key: 'node_mem_pair', meta: 'V8 heapUsed / process RSS' },
+          { title: 'JS ENGINE FPS', key: 'js_fps_detail', meta: 'rAF frame rate & main-thread lag' },
+        ];
+
+        for (const item of cardsConfig) {
+          const card = el('div', 'demo-card');
+          const lbl = el('div', null, item.title);
+          lbl.style.cssText = 'font-size:11px;color:var(--xwm-text-muted);';
+          const val = el('strong', null, '--');
+          val.style.cssText = 'display:block;font-size:18px;margin-top:2px;';
+          const meta = el('div', 'demo-card-meta', item.meta);
+          card.append(lbl, val, meta);
+          cards.appendChild(card);
+          ctx.bindTelemetry(item.key, val);
+        }
+
+        const table = el('table', 'demo-table');
+        const thead = el('thead');
+        const headRow = el('tr');
+        ['Runtime', 'Loop / CPU', 'Memory', 'Status / Load'].forEach((col, i) => {
+          const th = el('th', i === 2 ? 'demo-col-extra' : '', col);
+          th.scope = 'col';
+          headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+
+        const tbody = el('tbody');
+        const rows = [
+          {
+            runtime: 'Node.js server.js',
+            loopKey: 'node_loop',
+            memKey: 'node_mem_pair',
+            statusKey: 'sys_load_detail',
+          },
+          {
+            runtime: 'Browser JS Engine',
+            loopKey: 'js_lag_detail',
+            memKey: 'js_heap',
+            statusKey: 'dom_stats',
+          },
+          {
+            runtime: 'HTTP & Host Memory',
+            loopKey: 'srv_traffic',
+            memKey: 'sys_mem',
+            statusKey: 'srv_uptime',
+          },
+        ];
+        for (const row of rows) {
+          const tr = el('tr');
+          const tdRuntime = el('td', null, row.runtime);
+          const tdLoop = el('td', null, '--');
+          const tdMem = el('td', 'demo-col-extra', '--');
+          const tdStatus = el('td', null, '--');
+          tr.append(tdRuntime, tdLoop, tdMem, tdStatus);
+          tbody.appendChild(tr);
+          ctx.bindTelemetry(row.loopKey, tdLoop);
+          ctx.bindTelemetry(row.memKey, tdMem);
+          ctx.bindTelemetry(row.statusKey, tdStatus);
+        }
+        table.append(thead, tbody);
+
+        wrap.append(hint, cards, table);
+        body.appendChild(wrap);
+      },
+    });
+
+    // 2. Non-Singleton Multi-Instance Live Event Stream (aborted cleanly via ctx.signal)
+    wm.registerApp({
+      id: 'logs',
+      title: 'Runtime Event Stream',
+      category: 'LOG',
+      singleton: false,
+      defaultRect: { x: 652, y: 16, w: 430, h: 250 },
+      onMount(body, ctx) {
+        const container = el('div', 'demo-mono');
+        const bar = el('div');
+        bar.style.cssText = 'display:flex;justify-content:space-between;margin-bottom:8px;font-size:11px;color:var(--xwm-text-muted);';
+        bar.append(
+          el('span', null, `Instance: ${ctx.winId}`),
+          el('span', null, 'Auto-stops on close via ctx.signal')
+        );
+
+        const list = el('div');
+        list.style.fontSize = '11px';
+        container.append(bar, list);
+        body.appendChild(container);
+
+        let seq = 0;
+        const appendEntry = (text) => {
+          seq += 1;
+          const stamp = new Date().toISOString().slice(11, 23);
+          const row = el('div', null, `[${String(seq).padStart(4, '0')}] ${stamp} ${text}`);
+          list.prepend(row);
+          while (list.childElementCount > 40) {
+            list.lastElementChild?.remove();
+          }
+        };
+
+        appendEntry('Stream attached to window manager & metrics bus');
+
+        const wmEvents = [
+          'window:open',
+          'window:close',
+          'window:focus',
+          'window:mode',
+          'layout:tile',
+          'design:change',
+          'theme:change',
+          'webapp:add',
+          'webapp:remove',
+        ];
+        for (const evName of wmEvents) {
+          wm.on(
+            evName,
+            (ev) => {
+              const d = ev.detail || {};
+              const tag = d.winId || d.design || d.theme || d.appId || d.strategy || '';
+              appendEntry(`${evName}${tag ? ` (${tag})` : ''}`);
+            },
+            { signal: ctx.signal }
+          );
+        }
+
+        wm.on(
+          'telemetry:update',
+          (ev) => {
+            if (ev.detail?.key === 'srv_log_line' && ev.detail.value) {
+              appendEntry(String(ev.detail.value));
+            }
+          },
+          { signal: ctx.signal }
+        );
+      },
+    });
+
+    // 3. Dirty-Check & State Serialization App
+    wm.registerApp({
+      id: 'config',
+      title: 'Node Config Editor',
+      category: 'CFG',
+      defaultRect: { x: 16, y: 362, w: 460, h: 260 },
+      serializeState(body) {
+        const input = body.querySelector('input[data-field="host"]');
+        const note = body.querySelector('textarea[data-field="note"]');
+        return {
+          host: input ? input.value : '',
+          note: note ? note.value : '',
+        };
+      },
+      onMount(body, ctx) {
+        const form = el('div', 'demo-form demo-mono');
+        let dirty = false;
+
+        const status = el('div', null, 'Status: Clean (closing allowed)');
+        status.style.cssText = 'font-size:11px;color:var(--xwm-text-muted);';
+
+        const hostInput = el('input', 'demo-input');
+        hostInput.type = 'text';
+        hostInput.dataset.field = 'host';
+        hostInput.setAttribute('aria-label', 'Target host');
+        hostInput.value = ctx.savedState?.host ?? 'sftp-edge-04.prod';
+
+        const noteArea = el('textarea', 'demo-textarea');
+        noteArea.dataset.field = 'note';
+        noteArea.setAttribute('aria-label', 'Configuration notes');
+        noteArea.style.flex = '1 1 auto';
+        noteArea.value =
+          ctx.savedState?.note ?? 'Modify text to mark dirty and block window close until saved.';
+
+        const btnRow = el('div');
+        btnRow.style.cssText = 'display:flex;gap:6px;';
+        const saveBtn = el('button', 'demo-btn', 'MARK SAVED');
+        saveBtn.type = 'button';
+
+        const markDirty = () => {
+          dirty = true;
+          status.textContent = 'Status: Unsaved changes (close blocked unless forced)';
+          ctx.setTitle('Node Config Editor *');
+        };
+
+        hostInput.addEventListener('input', markDirty);
+        noteArea.addEventListener('input', markDirty);
+        saveBtn.addEventListener('click', () => {
+          dirty = false;
+          status.textContent = 'Status: Saved (close allowed)';
+          ctx.setTitle('Node Config Editor');
+          wm.saveLayout({ immediate: true });
+        });
+
+        ctx.onBeforeClose(() => {
+          if (dirty) {
+            status.textContent = 'Close blocked: click MARK SAVED first.';
+            return false;
+          }
+          return true;
+        });
+
+        btnRow.appendChild(saveBtn);
+        form.append(status, hostInput, noteArea, btnRow);
+        body.appendChild(form);
+      },
+    });
+
+    // 4. Agent & Operator Snapshot Inspector
+    wm.registerApp({
+      id: 'inspector',
+      title: 'Live Snapshot Inspector',
+      category: 'SYS',
+      defaultRect: { x: 492, y: 282, w: 590, h: 340 },
+      onMount(body, ctx) {
+        const pre = el('pre', 'demo-pre');
+        body.appendChild(pre);
+
+        const refresh = () => {
+          const snap = wm.getSnapshot();
+          pre.textContent = JSON.stringify(snap, null, 2);
+        };
+
+        const events = [
+          'window:open',
+          'window:close',
+          'window:focus',
+          'window:move',
+          'window:resize',
+          'window:mode',
+          'layout:tile',
+          'theme:change',
+          'design:change',
+          'panel:change',
+          'webapp:add',
+          'webapp:remove',
+        ];
+        for (const ev of events) {
+          wm.on(ev, refresh, { signal: ctx.signal });
+        }
+        refresh();
+      },
+    });
+
+    // Live Browser JS Engine & Node.js server.js telemetry collectors
+    function formatUptime(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const h = String(Math.floor(s / 3600)).padStart(2, '0');
+      const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+      const rem = String(s % 60).padStart(2, '0');
+      return `${h}:${m}:${rem}`;
+    }
+
+    function readJsHeap() {
+      const mem = performance.memory;
+      if (!mem || typeof mem.usedJSHeapSize !== 'number') {
+        return { detail: 'N/A', short: 'N/A' };
+      }
+      const used = (mem.usedJSHeapSize / (1024 * 1024)).toFixed(1);
+      const total = (mem.totalJSHeapSize / (1024 * 1024)).toFixed(1);
+      return {
+        detail: `${used} / ${total} MB`,
+        short: `${used}M`,
+      };
+    }
+
+    let serverOnline = false;
+    let latestFps = 0;
+    let latestLagMs = 0;
+    let rafFrames = 0;
+    let rafWindowStart = performance.now();
+    let expectedTick = performance.now() + 500;
+
+    function publishEngineStats(now) {
+      const heap = readJsHeap();
+      const domNodes = document.getElementsByTagName('*').length;
+      const winCount = wm.getSnapshot().windows.length;
+      const elapsedSec = Math.max(0.05, (now - rafWindowStart) / 1000);
+      latestFps = Math.round(rafFrames / elapsedSec);
+      rafFrames = 0;
+      rafWindowStart = now;
+
+      const batch = {
+        js_fps: String(latestFps),
+        js_fps_detail: `${latestFps} fps (${latestLagMs.toFixed(1)}ms)`,
+        js_lag_detail: `lag ${latestLagMs.toFixed(1)}ms · ${latestFps} fps`,
+        js_heap: heap.detail,
+        dom_stats: `${domNodes} nodes · ${winCount} win`,
+      };
+      if (!serverOnline) {
+        batch.tray_heap = heap.short;
+        batch.sys_load = `${latestLagMs.toFixed(1)}ms`;
+      }
+      wm.pushTelemetryBatch(batch);
+    }
+
+    function stepRaf(now) {
+      rafFrames += 1;
+      if (now - rafWindowStart >= 500) {
+        publishEngineStats(now);
+      }
+      requestAnimationFrame(stepRaf);
+    }
+    requestAnimationFrame(stepRaf);
+
+    setInterval(() => {
+      const now = performance.now();
+      latestLagMs = Number(Math.max(0, now - expectedTick).toFixed(1));
+      expectedTick = now + 500;
+    }, 500);
+
+    let pollInFlight = false;
+    async function pollServerMetrics() {
+      if (pollInFlight) return;
+      pollInFlight = true;
+      const heap = readJsHeap();
+      try {
+        if (!location.protocol.startsWith('http')) {
+          throw new Error('Static file origin');
+        }
+        const t0 = performance.now();
+        const res = await fetch('/__xwm_proxy/metrics', { cache: 'no-store' });
+        const rttMs = performance.now() - t0;
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const m = await res.json();
+        if (!m || !m.ok || !m.runtime || !m.memory) {
+          throw new Error('Malformed metrics payload');
+        }
+        serverOnline = true;
+        wm.pushTelemetryBatch({
+          srv_rtt: `${rttMs.toFixed(1)}ms`,
+          tray_heap: `${m.memory.heapUsedMb.toFixed(1)}M`,
+          node_mem_pair: `${m.memory.heapUsedMb.toFixed(1)} / ${m.memory.rssMb.toFixed(1)} MB`,
+          node_loop: `ELU ${m.eventLoop.utilizationPct.toFixed(1)}% · p95 ${m.eventLoop.delayP95Ms.toFixed(2)}ms`,
+          sys_load: m.cpu.loadAvg[0].toFixed(2),
+          sys_load_detail: `load ${m.cpu.loadAvg[0].toFixed(2)} · ${m.runtime.cpuCount}c · CPU ${m.cpu.processPct.toFixed(1)}%`,
+          srv_traffic: `${m.server.requestsTotal} req · ${m.server.proxyRequestsTotal} proxy · ${m.server.inFlight} act`,
+          sys_mem: `${m.memory.sysFreeGb.toFixed(1)} / ${m.memory.sysTotalGb.toFixed(1)} GB (${m.memory.sysUsedPct.toFixed(0)}%)`,
+          srv_uptime: `${m.runtime.node} · up ${formatUptime(m.runtime.uptimeSec)}`,
+          srv_log_line: `GET /metrics 200 (${rttMs.toFixed(1)}ms) · heap ${m.memory.heapUsedMb.toFixed(1)}MB · ELU ${m.eventLoop.utilizationPct.toFixed(1)}%`,
+        });
+      } catch {
+        serverOnline = false;
+        wm.pushTelemetryBatch({
+          srv_rtt: 'LOCAL',
+          tray_heap: heap.short,
+          node_mem_pair: 'Server offline',
+          node_loop: 'Static mode',
+          sys_load: `${latestLagMs.toFixed(1)}ms`,
+          sys_load_detail: 'No server.js telemetry',
+          srv_traffic: 'Static HTTP',
+          sys_mem: 'N/A',
+          srv_uptime: 'Browser only',
+        });
+      } finally {
+        pollInFlight = false;
+      }
+    }
+
+    pollServerMetrics();
+    setInterval(pollServerMetrics, 1000);
+
+    wm.restoreLayout(['metrics', 'logs', 'config', 'inspector']);
+  </script>
+</body>
+</html>

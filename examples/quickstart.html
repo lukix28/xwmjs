@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>xwmjs Quickstart</title>
+  <link rel="stylesheet" href="../xwm.css" />
+</head>
+<body>
+  <script type="module">
+    import { createDesktop } from '../xwm.js';
+
+    const wm = createDesktop(document.body, {
+      storageKey: 'xwm_quickstart_v2',
+      defaultApps: ['runtime', 'notes'],
+      trayBadges: [
+        { label: 'FPS', telemetryKey: 'js_fps', initialValue: '--' },
+        { label: 'SRV', telemetryKey: 'srv_rtt', initialValue: '--' },
+      ],
+    });
+
+    wm.registerApp({
+      id: 'runtime',
+      title: 'Runtime Telemetry',
+      category: 'SYS',
+      defaultRect: { x: 24, y: 24, w: 520, h: 320 },
+      onMount(body, ctx) {
+        const list = document.createElement('div');
+        list.style.cssText = 'display:grid;gap:8px;font-family:var(--xwm-font-mono);font-size:13px;';
+        const rows = [
+          { label: 'JS Engine FPS: ', key: 'js_fps' },
+          { label: 'Main-Thread Lag: ', key: 'js_lag' },
+          { label: 'JS Heap: ', key: 'js_heap' },
+          { label: 'Server RTT: ', key: 'srv_rtt' },
+        ];
+        for (const r of rows) {
+          const line = document.createElement('div');
+          const val = document.createElement('strong');
+          val.textContent = '--';
+          line.append(r.label, val);
+          list.appendChild(line);
+          ctx.bindTelemetry(r.key, val);
+        }
+        body.appendChild(list);
+      },
+    });
+
+    wm.registerApp({
+      id: 'notes',
+      title: 'Operator Scratchpad',
+      category: 'UTIL',
+      defaultRect: { x: 568, y: 24, w: 380, h: 320 },
+      onMount(body) {
+        const area = document.createElement('textarea');
+        area.style.cssText = 'width:100%;height:100%;resize:none;font-family:var(--xwm-font-mono);';
+        area.value = 'Use APPS to open windows, :: or right-click frames/desktop for XWM menus (Ctrl+Right-Click for native menu).';
+        body.appendChild(area);
+      },
+    });
+
+    let frames = 0;
+    let windowStart = performance.now();
+    let expectedTick = performance.now() + 500;
+    let latestLagMs = 0;
+
+    function readJsHeap() {
+      const mem = performance.memory;
+      if (!mem || typeof mem.usedJSHeapSize !== 'number') return 'N/A';
+      const used = (mem.usedJSHeapSize / (1024 * 1024)).toFixed(1);
+      const total = (mem.totalJSHeapSize / (1024 * 1024)).toFixed(1);
+      return `${used} / ${total} MB`;
+    }
+
+    function step(now) {
+      frames += 1;
+      if (now - windowStart >= 500) {
+        const fps = Math.round((frames * 1000) / Math.max(50, now - windowStart));
+        frames = 0;
+        windowStart = now;
+        wm.pushTelemetryBatch({
+          js_fps: String(fps),
+          js_lag: `${latestLagMs.toFixed(1)}ms`,
+          js_heap: readJsHeap(),
+        });
+      }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+
+    setInterval(() => {
+      const now = performance.now();
+      latestLagMs = Number(Math.max(0, now - expectedTick).toFixed(1));
+      expectedTick = now + 500;
+    }, 500);
+
+    let polling = false;
+    async function pollServer() {
+      if (polling) return;
+      polling = true;
+      try {
+        if (!location.protocol.startsWith('http')) {
+          throw new Error('Static origin');
+        }
+        const t0 = performance.now();
+        const res = await fetch('/__xwm_proxy/metrics', { cache: 'no-store' });
+        const rttMs = performance.now() - t0;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        wm.pushTelemetry('srv_rtt', `${rttMs.toFixed(1)}ms`);
+      } catch {
+        wm.pushTelemetry('srv_rtt', 'LOCAL');
+      } finally {
+        polling = false;
+      }
+    }
+    pollServer();
+    setInterval(pollServer, 1000);
+
+    wm.restoreLayout(['runtime', 'notes']);
+  </script>
+</body>
+</html>

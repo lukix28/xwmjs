@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>xwmjs Bring-Your-Own-DOM &amp; Embedded Shell</title>
+  <link rel="stylesheet" href="../xwm.css" />
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #07090d;
+      color: #e4e8f0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    .host-shell {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+
+    .host-header,
+    .host-footer {
+      border: 1px solid #252c3a;
+      background: #11151d;
+      padding: 12px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .embedded-frame {
+      height: 540px;
+      border: 1px solid #252c3a;
+    }
+  </style>
+</head>
+<body>
+  <div class="host-shell">
+    <header class="host-header">
+      HOST PAGE HEADER — Demonstrates Bring-Your-Own-DOM constructor embedded inside a standard scrollable page.
+    </header>
+
+    <main>
+      <div class="embedded-frame">
+        <div id="xwm-root">
+          <div id="xwm-workspace" role="region" aria-label="Embedded desktop workspace"></div>
+          <div id="xwm-start-menu" hidden></div>
+          <footer id="xwm-panel">
+            <button type="button" id="xwm-start-btn">APPS</button>
+            <div id="xwm-taskbar"></div>
+            <div id="xwm-tray">
+              <span class="xwm-tray-badge">FPS <strong id="tel-fps">--</strong></span>
+              <span class="xwm-tray-badge">LAG <strong id="tel-lag">--ms</strong></span>
+              <button type="button" class="xwm-panel-action" id="btn-tile">TILE</button>
+              <button type="button" class="xwm-panel-action" id="btn-reset">RESET</button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </main>
+
+    <footer class="host-footer">
+      HOST PAGE FOOTER — Page scroll and host layout remain unaffected by @layer xwm containment.
+    </footer>
+  </div>
+
+  <script type="module">
+    import { XWindowManager } from '../xwm.js';
+
+    const wm = new XWindowManager({
+      root: document.getElementById('xwm-root'),
+      workspace: document.getElementById('xwm-workspace'),
+      taskbar: document.getElementById('xwm-taskbar'),
+      startBtn: document.getElementById('xwm-start-btn'),
+      startMenu: document.getElementById('xwm-start-menu'),
+      storageKey: 'xwm_custom_dom_v1',
+      fullscreen: false,
+    });
+
+    wm.registerApp({
+      id: 'fleet',
+      title: 'Fleet & SFTP Machines',
+      category: 'NET',
+      defaultRect: { x: 20, y: 20, w: 560, h: 320 },
+      onMount(body) {
+        const box = document.createElement('div');
+        box.style.fontFamily = 'var(--xwm-font-mono)';
+        box.textContent = 'Mount SFTP fleet table here.';
+        body.appendChild(box);
+      },
+    });
+
+    wm.registerApp({
+      id: 'editor',
+      title: 'Add / Edit SFTP Machine',
+      category: 'CFG',
+      defaultRect: { x: 600, y: 20, w: 380, h: 360 },
+      onMount(body) {
+        const box = document.createElement('div');
+        box.style.fontFamily = 'var(--xwm-font-mono)';
+        box.textContent = 'Mount machine form here.';
+        body.appendChild(box);
+      },
+    });
+
+    wm.bindTelemetry('js_fps', document.getElementById('tel-fps'));
+    wm.bindTelemetry('js_lag', document.getElementById('tel-lag'));
+
+    let frames = 0;
+    let windowStart = performance.now();
+    let expectedTick = performance.now() + 500;
+    let latestLagMs = 0;
+
+    function measureFrame(now) {
+      frames += 1;
+      if (now - windowStart >= 500) {
+        const fps = Math.round((frames * 1000) / Math.max(50, now - windowStart));
+        frames = 0;
+        windowStart = now;
+        wm.pushTelemetryBatch({
+          js_fps: String(fps),
+          js_lag: `${latestLagMs.toFixed(1)}ms`,
+        });
+      }
+      requestAnimationFrame(measureFrame);
+    }
+    requestAnimationFrame(measureFrame);
+
+    setInterval(() => {
+      const now = performance.now();
+      latestLagMs = Number(Math.max(0, now - expectedTick).toFixed(1));
+      expectedTick = now + 500;
+    }, 500);
+
+    document.getElementById('btn-tile').addEventListener('click', () => wm.tileWindows());
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      wm.resetLayout(['fleet', 'editor']);
+    });
+
+    wm.restoreLayout(['fleet', 'editor']);
+  </script>
+</body>
+</html>

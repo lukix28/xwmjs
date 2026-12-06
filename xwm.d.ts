@@ -1,0 +1,479 @@
+export declare const XWM_VERSION: string;
+export declare const STORAGE_VERSION: number;
+export declare const XWM_THEMES: readonly ThemeName[];
+export declare const XWM_DESIGNS: readonly DesignName[];
+export declare const SYSTEM_APP_IDS: Readonly<{
+  SETTINGS: 'xwm:settings';
+  APP_MANAGER: 'xwm:app-manager';
+}>;
+
+export type WindowMode = 'normal' | 'minimized' | 'maximized';
+
+export type SnapZone =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'center'
+  | 'maximize';
+
+export type TileStrategy = 'grid' | 'horizontal' | 'vertical';
+export type ThemeName = 'dark' | 'light' | 'high-contrast';
+export type DesignName =
+  | 'industrial'
+  | 'classic'
+  | 'minimal'
+  | 'terminal'
+  | 'fluent'
+  | 'macos'
+  | 'retro-cde'
+  | 'nyancat';
+export type PanelPosition = 'bottom' | 'top';
+export type ClockFormat = '24h' | '12h';
+export type ContextMenuKind = 'desktop' | 'window' | 'panel';
+
+export interface ContextMenuItem {
+  type?: 'item' | 'separator';
+  id?: string;
+  label?: string;
+  shortcut?: string;
+  checked?: boolean;
+  role?: 'menuitem' | 'menuitemradio';
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect?: (wm: XWindowManager) => void;
+}
+
+export type ContextMenuBuilder = (context: {
+  kind: ContextMenuKind;
+  winId: string | null;
+  defaultItems: ContextMenuItem[];
+  wm: XWindowManager;
+}) => ContextMenuItem[] | void;
+
+export type SystemAppsOption =
+  | boolean
+  | {
+      settings?: boolean;
+      appManager?: boolean;
+    };
+
+export interface WindowRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface StorageAdapter {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface WindowState extends WindowRect {
+  id: string;
+  appId: string;
+  title: string;
+  zIndex: number;
+  mode: WindowMode;
+  prevMode: 'normal' | 'maximized';
+  restoreRect: WindowRect;
+}
+
+export interface ResizeMetrics {
+  width: number;
+  height: number;
+  mode: WindowMode;
+}
+
+export interface TrayBadgeConfig {
+  label?: string;
+  telemetryKey: string;
+  initialValue?: string | number;
+  format?: (value: unknown) => string;
+}
+
+export interface TrayActionConfig {
+  id?: string;
+  label: string;
+  title?: string;
+  onClick?: (wm: XWindowManager, event: MouseEvent) => void;
+}
+
+export interface WebAppConfig {
+  url: string;
+  title?: string;
+  category?: string;
+  icon?: string;
+  useProxy?: boolean;
+  open?: boolean;
+  defaultRect?: Partial<WindowRect>;
+}
+
+export interface WebAppEntry {
+  id: string;
+  url: string;
+  title: string;
+  category: string;
+  icon: string | null;
+  useProxy: boolean;
+}
+
+export interface XWindowManagerOptions {
+  root?: HTMLElement;
+  workspace: HTMLElement;
+  panel?: HTMLElement | null;
+  taskbar?: HTMLElement | null;
+  startBtn?: HTMLElement | null;
+  startMenu?: HTMLElement | null;
+  tray?: HTMLElement | null;
+  trayMenuBtn?: HTMLElement | null;
+  trayMenu?: HTMLElement | null;
+  clockEl?: HTMLElement | null;
+  announcer?: HTMLElement | null;
+  storageKey?: string;
+  storage?: StorageAdapter | null;
+  minWidth?: number;
+  minHeight?: number;
+  cascadeOffset?: number;
+  keyboardStep?: number;
+  saveDebounceMs?: number;
+  theme?: ThemeName;
+  design?: DesignName;
+  panelPosition?: PanelPosition;
+  fullscreen?: boolean;
+  systemApps?: SystemAppsOption;
+  proxyUrl?: string | null;
+  clockFormat?: ClockFormat;
+  defaultApps?: string[];
+  onResetLayout?: (wm: XWindowManager) => void;
+  contextMenu?: boolean | ContextMenuBuilder;
+}
+
+export interface MountDesktopOptions
+  extends Omit<XWindowManagerOptions, 'workspace'> {
+  startLabel?: string;
+  showStartButton?: boolean;
+  showTaskbar?: boolean;
+  showTray?: boolean;
+  showTrayMenu?: boolean;
+  showClock?: boolean;
+  trayBadges?: TrayBadgeConfig[];
+  trayActions?: TrayActionConfig[];
+}
+
+export interface TelemetryBindOptions<T = unknown> {
+  format?: (value: T) => string;
+}
+
+export interface MountContext<TProps = unknown, TState = unknown> {
+  readonly winId: string;
+  readonly appId: string;
+  readonly wm: XWindowManager;
+  readonly el: HTMLElement;
+  readonly body: HTMLElement;
+  readonly props: TProps | null;
+  readonly savedState: TState | null;
+  readonly signal: AbortSignal;
+  setTitle(title: string): void;
+  close(options?: { force?: boolean }): boolean;
+  focus(): boolean;
+  minimize(): void;
+  maximize(): void;
+  restore(): void;
+  setRect(rect: Partial<WindowRect>): void;
+  getRect(): WindowRect | null;
+  bindTelemetry<T = unknown>(
+    key: string,
+    element: Element,
+    options?: TelemetryBindOptions<T>
+  ): () => void;
+  pushTelemetry(key: string, value: unknown): void;
+  onResize(handler: (body: HTMLElement, metrics: ResizeMetrics) => void): void;
+  onFocus(
+    handler: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void
+  ): void;
+  onBlur(
+    handler: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void
+  ): void;
+  onBeforeClose(
+    handler: (
+      body: HTMLElement,
+      ctx: MountContext<TProps, TState>
+    ) => boolean | void
+  ): void;
+  onDestroy(
+    handler: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void
+  ): void;
+}
+
+export interface AppDefinition<TProps = unknown, TState = unknown> {
+  id: string;
+  title: string;
+  category?: string;
+  icon?: string | null;
+  system?: boolean;
+  url?: string | null;
+  defaultRect?: Partial<WindowRect>;
+  minWidth?: number;
+  minHeight?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  singleton?: boolean;
+  resizable?: boolean;
+  draggable?: boolean;
+  closable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
+  serializeState?: (
+    body: HTMLElement,
+    ctx: MountContext<TProps, TState>
+  ) => TState;
+  onMount?: (
+    body: HTMLElement,
+    ctx: MountContext<TProps, TState>
+  ) => void | (() => void);
+  onResize?: (body: HTMLElement, metrics: ResizeMetrics) => void;
+  onFocus?: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void;
+  onBlur?: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void;
+  onBeforeClose?: (
+    body: HTMLElement,
+    ctx: MountContext<TProps, TState>
+  ) => boolean | void;
+  onDestroy?: (body: HTMLElement, ctx: MountContext<TProps, TState>) => void;
+}
+
+export interface AppSummary {
+  id: string;
+  title: string;
+  category: string;
+  icon: string | null;
+  system: boolean;
+  singleton: boolean;
+  defaultRect: WindowRect;
+}
+
+export interface OpenWindowOverrides<TProps = unknown, TState = unknown>
+  extends Partial<WindowRect> {
+  id?: string;
+  title?: string;
+  mode?: WindowMode;
+  prevMode?: 'normal' | 'maximized';
+  restoreRect?: Partial<WindowRect>;
+  props?: TProps;
+  savedState?: TState;
+}
+
+export interface WindowHandle {
+  readonly winId: string;
+  readonly appId: string;
+  readonly app: AppDefinition<any, any>;
+  readonly state: WindowState;
+  readonly el: HTMLElement;
+  readonly header: HTMLElement;
+  readonly titleEl: HTMLElement;
+  readonly body: HTMLElement;
+  focus(): boolean;
+  close(options?: { force?: boolean }): boolean;
+  minimize(): void;
+  maximize(): void;
+  restore(): void;
+  setMode(mode: WindowMode): void;
+  setTitle(title: string): void;
+  setRect(rect: Partial<WindowRect>): void;
+  getRect(): WindowRect | null;
+  snap(zone: SnapZone): void;
+}
+
+export interface SavedWindowEntry extends WindowState {
+  savedState?: unknown;
+}
+
+export interface LayoutPayload {
+  version: number;
+  windows: SavedWindowEntry[];
+}
+
+export interface DesktopSnapshotWindow {
+  id: string;
+  appId: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  zIndex: number;
+  mode: WindowMode;
+  prevMode: 'normal' | 'maximized';
+  focused: boolean;
+}
+
+export interface DesktopSnapshot {
+  version: string;
+  storageVersion: number;
+  theme: ThemeName;
+  design: DesignName;
+  panelPosition: PanelPosition;
+  proxyUrl: string | null;
+  bounds: { width: number; height: number };
+  focusedId: string | null;
+  apps: AppSummary[];
+  webApps: WebAppEntry[];
+  windows: DesktopSnapshotWindow[];
+  telemetry: Record<string, unknown>;
+}
+
+export interface ShellElements {
+  root: HTMLElement;
+  workspace: HTMLElement;
+  panel: HTMLElement | null;
+  taskbar: HTMLElement | null;
+  startBtn: HTMLElement | null;
+  startMenu: HTMLElement | null;
+  tray: HTMLElement | null;
+  trayMenuBtn: HTMLElement | null;
+  trayMenu: HTMLElement | null;
+  clock: HTMLElement | null;
+  announcer: HTMLElement;
+}
+
+export interface XwmEventMap {
+  'app:register': { appId: string };
+  'app:unregister': { appId: string };
+  'window:open': { winId: string; appId: string; state: WindowState };
+  'window:beforeclose': { winId: string; appId: string };
+  'window:close': { winId: string; appId: string };
+  'window:focus': { winId: string; appId: string };
+  'window:blur': { winId: string; appId: string };
+  'window:move': { winId: string; appId: string; rect: WindowRect };
+  'window:resize': { winId: string; appId: string; rect: WindowRect };
+  'window:mode': {
+    winId: string;
+    appId: string;
+    mode: WindowMode;
+    prevMode: WindowMode;
+  };
+  'layout:tile': { strategy: TileStrategy | 'cascade'; count: number };
+  'layout:save': { storageKey: string; count: number };
+  'layout:restore': { restored: boolean; count: number };
+  'telemetry:update': { key: string; value: unknown };
+  'theme:change': { theme: ThemeName };
+  'design:change': { design: DesignName };
+  'panel:change': { panelPosition: PanelPosition };
+  'proxy:change': { proxyUrl: string | null };
+  'webapp:add': { app: WebAppEntry };
+  'webapp:remove': { appId: string };
+  'contextmenu:open': {
+    kind: ContextMenuKind;
+    winId: string | null;
+    x: number;
+    y: number;
+  };
+  destroy: { instanceId: number };
+}
+
+export declare class XWindowManager extends EventTarget {
+  static mount(
+    target?: HTMLElement | string | null,
+    options?: MountDesktopOptions
+  ): XWindowManager;
+
+  constructor(config: XWindowManagerOptions);
+
+  registerApp<TProps = unknown, TState = unknown>(
+    appDef: AppDefinition<TProps, TState>
+  ): this;
+  unregisterApp(appId: string, options?: { closeOpen?: boolean }): boolean;
+  getApps(options?: { includeSystem?: boolean }): AppSummary[];
+
+  open<TProps = unknown, TState = unknown>(
+    appId: string,
+    overrides?: OpenWindowOverrides<TProps, TState>
+  ): WindowHandle;
+  close(winId: string, options?: { force?: boolean }): boolean;
+  focus(winId: string): boolean;
+  setMode(winId: string, nextMode: WindowMode): void;
+  toggleMinimize(winId: string): void;
+  toggleMaximize(winId: string): void;
+  setTitle(winId: string, title: string): void;
+  setRect(winId: string, partialRect: Partial<WindowRect>): void;
+  getRect(winId: string): WindowRect | null;
+  getWindow(winId: string): WindowHandle | null;
+  snapWindow(winId: string, zone: SnapZone): void;
+
+  tileWindows(strategy?: TileStrategy): void;
+  cascadeWindows(step?: number): void;
+  minimizeAll(): void;
+  closeAll(options?: { force?: boolean }): void;
+
+  bindTelemetry<T = unknown>(
+    key: string,
+    element: Element,
+    options?: TelemetryBindOptions<T>
+  ): () => void;
+  pushTelemetry(key: string, value: unknown): void;
+  pushTelemetryBatch(record: Record<string, unknown>): void;
+  getTelemetry(key: string): unknown;
+
+  exportLayout(): LayoutPayload;
+  saveLayout(options?: { immediate?: boolean }): void;
+  importLayout(payload: LayoutPayload, fallbackAppIds?: string[]): boolean;
+  restoreLayout(fallbackAppIds?: string[]): boolean;
+  resetLayout(defaultAppIds?: string[]): void;
+
+  setTheme(theme: ThemeName): void;
+  getTheme(): ThemeName;
+  setDesign(design: DesignName): void;
+  getDesign(): DesignName;
+  getAvailableDesigns(): DesignName[];
+  getAvailableThemes(): ThemeName[];
+  setPanelPosition(position: PanelPosition): void;
+  getPanelPosition(): PanelPosition;
+  setProxyUrl(url: string | null): void;
+  getProxyUrl(): string | null;
+
+  addWebApp(config: WebAppConfig): Promise<WebAppEntry>;
+  registerWebApp(
+    def: Partial<WebAppEntry> & { url: string; defaultRect?: Partial<WindowRect> }
+  ): WebAppEntry;
+  removeWebApp(appId: string): boolean;
+  getWebApps(): WebAppEntry[];
+
+  openContextMenu(options: {
+    x: number;
+    y: number;
+    kind?: ContextMenuKind;
+    winId?: string | null;
+    items?: ContextMenuItem[];
+  }): HTMLElement | null;
+  closeContextMenu(restoreFocus?: boolean): void;
+
+  getSnapshot(): DesktopSnapshot;
+  getElements(): ShellElements;
+
+  on<K extends keyof XwmEventMap>(
+    eventName: K,
+    handler: (event: CustomEvent<XwmEventMap[K]>) => void,
+    options?: AddEventListenerOptions
+  ): () => void;
+  on(
+    eventName: string,
+    handler: (event: CustomEvent<any>) => void,
+    options?: AddEventListenerOptions
+  ): () => void;
+
+  announce(message: string): void;
+  destroy(options?: { removeDom?: boolean }): void;
+}
+
+export declare function createDesktop(
+  target?: HTMLElement | string | null,
+  options?: MountDesktopOptions
+): XWindowManager;
+
+export default XWindowManager;

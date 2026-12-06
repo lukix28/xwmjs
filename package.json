@@ -1,0 +1,59 @@
+{
+  "name": "xwmjs",
+  "version": "1.0.0",
+  "description": "Zero-dependency, compositor-accelerated X-Window desktop manager library for Vanilla ES Modules.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lukix28/xwmjs.git"
+  },
+  "homepage": "https://github.com/lukix28/xwmjs#readme",
+  "bugs": {
+    "url": "https://github.com/lukix28/xwmjs/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./xwm.js",
+  "module": "./xwm.js",
+  "types": "./xwm.d.ts",
+  "style": "./xwm.css",
+  "exports": {
+    ".": {
+      "types": "./xwm.d.ts",
+      "import": "./xwm.js",
+      "default": "./xwm.js"
+    },
+    "./xwm.css": "./xwm.css",
+    "./css": "./xwm.css",
+    "./styles.css": "./xwm.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "xwm.js",
+    "xwm.css",
+    "xwm.d.ts",
+    "server.js",
+    "llms.txt",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "keywords": [
+    "window-manager",
+    "desktop",
+    "xwm",
+    "zero-dependency",
+    "esm",
+    "vanilla-js",
+    "telemetry",
+    "dashboard"
+  ],
+  "scripts": {
+    "test": "node --test test/xwm.test.js test/server.test.js",
+    "serve": "node server.js"
+  }
+}

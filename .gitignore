@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+secrets.*
+
+# Build & coverage outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+*.tmp
+*.swp
+*.swo
+*~
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

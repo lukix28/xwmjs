@@ -1,0 +1,978 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+import {
+  XWindowManager,
+  createDesktop,
+  XWM_VERSION,
+  STORAGE_VERSION,
+  XWM_DESIGNS,
+  XWM_THEMES,
+  SYSTEM_APP_IDS,
+} from '../xwm.js';
+import { installDomGlobals, createMemoryStorage } from './dom-harness.js';
+
+const ROOT_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..'
+);
+
+function createMountedDesktop(opts = {}) {
+  const env = installDomGlobals(opts.viewport);
+  const target = opts.target ?? env.document.body;
+  const wm = createDesktop(target, {
+    saveDebounceMs: 0,
+    ...opts.desktopOpts,
+  });
+  const { workspace } = wm.getElements();
+  workspace._setMockRect(
+    opts.workspaceWidth ?? 1000,
+    opts.workspaceHeight ?? 700
+  );
+  return { env, wm };
+}
+
+test('createDesktop / XWindowManager.mount creates zero-boilerplate shell cleanly', () => {
+  const { env, wm } = createMountedDesktop({
+    desktopOpts: {
+      theme: 'light',
+      panelPosition: 'top',
+      trayBadges: [{ label: 'REDIS', telemetryKey: 'redis', initialValue: '0ms' }],
+      trayActions: [{ label: 'TILE', onClick: () => wm.tileWindows() }],
+    },
+  });
+
+  try {
+    assert.equal(XWM_VERSION, '1.0.0');
+    assert.equal(STORAGE_VERSION, 1);
+
+    const els = wm.getElements();
+    assert.equal(els.root.dataset.xwmTheme, 'light');
+    assert.equal(els.root.dataset.xwmPanelPos, 'top');
+    assert.equal('xwmFullscreen' in els.root.dataset, true);
+    assert.equal(els.workspace.tagName, 'MAIN');
+    assert.equal(els.announcer.getAttribute('aria-live'), 'polite');
+    assert.equal(
+      els.root.querySelector('[data-xwm-telemetry="redis"]').textContent,
+      '0ms'
+    );
+
+    // Mounted inside sub-container should NOT lock fullscreen or duplicate <main>
+    const sub = env.document.createElement('section');
+    env.document.body.appendChild(sub);
+    const embedded = XWindowManager.mount(sub, { storage: null });
+    const subEls = embedded.getElements();
+    assert.equal('xwmFullscreen' in subEls.root.dataset, false);
+    assert.notEqual(subEls.workspace.tagName, 'MAIN');
+    assert.equal(subEls.workspace.getAttribute('role'), 'region');
+
+    embedded.destroy({ removeDom: true });
+    assert.equal(sub.childElementCount, 0);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('Bring-Your-Own-DOM constructor compatibility and validation', () => {
+  const env = installDomGlobals();
+  try {
+    assert.throws(
+      () => new XWindowManager({}),
+      /requires a workspace element/i
+    );
+
+    const doc = env.document;
+    const root = doc.createElement('div');
+    root.id = 'xwm-root';
+    const workspace = doc.createElement('main');
+    workspace._setMockRect(1200, 760);
+    const startMenu = doc.createElement('div');
+    startMenu.hidden = true;
+    const panel = doc.createElement('footer');
+    panel.id = 'xwm-panel';
+    const startBtn = doc.createElement('button');
+    const taskbar = doc.createElement('div');
+    const tray = doc.createElement('div');
+    tray.id = 'xwm-tray';
+
+    panel.append(startBtn, taskbar, tray);
+    root.append(workspace, startMenu, panel);
+    doc.body.appendChild(root);
+
+    const wm = new XWindowManager({
+      root,
+      workspace,
+      taskbar,
+      startBtn,
+      startMenu,
+      storage: createMemoryStorage(),
+    });
+
+    assert.equal(root.classList.contains('xwm-root'), true);
+    assert.equal('xwmFullscreen' in root.dataset, true);
+    assert.equal(panel.classList.contains('xwm-panel'), true);
+    assert.equal(tray.classList.contains('xwm-tray'), true);
+
+    wm.registerApp({
+      id: 'fleet',
+      title: 'Fleet',
+      defaultRect: { x: 20, y: 20, w: 500, h: 300 },
+    });
+    const win = wm.open('fleet');
+    assert.equal(win.winId, 'fleet');
+    assert.equal(win.el.getAttribute('role'), 'dialog');
+
+    wm.destroy();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('app registration, singleton focus/restore, and monotonic non-singleton IDs', () => {
+  const { env, wm } = createMountedDesktop();
+  try {
+    assert.throws(() => wm.open('missing'), /Unknown XWM app/);
+
+    const chained = wm
+      .registerApp({
+        id: 'single',
+        title: 'Single',
+        defaultRect: { x: 10, y: 10, w: 300, h: 200 },
+      })
+      .registerApp({
+        id: 'multi',
+        title: 'Multi',
+        singleton: false,
+        defaultRect: { x: 10, y: 10, w: 300, h: 200 },
+      });
+    assert.equal(chained, wm);
+    assert.equal(wm.getApps({ includeSystem: false }).length, 2);
+    assert.equal(wm.getApps().length, 4); // 2 user apps + 2 default system apps
+
+    const s1 = wm.open('single');
+    s1.minimize();
+    assert.equal(s1.state.mode, 'minimized');
+    const s2 = wm.open('single');
+    assert.equal(s2.winId, s1.winId);
+    assert.equal(s1.state.mode, 'normal');
+
+    const m1 = wm.open('multi');
+    const m2 = wm.open('multi');
+    const m3 = wm.open('multi');
+    assert.notEqual(m1.winId, m2.winId);
+    assert.notEqual(m2.winId, m3.winId);
+    assert.equal(wm.getSnapshot().windows.length, 4);
+
+    assert.equal(wm.unregisterApp('multi', { closeOpen: true }), true);
+    assert.equal(wm.getSnapshot().windows.length, 1);
+    assert.equal(wm.unregisterApp('missing'), false);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('O(1) focus switching preserves taskbar pills and renormalizes z-index stack', () => {
+  const { env, wm } = createMountedDesktop();
+  try {
+    wm.registerApp({ id: 'a', title: 'Alpha' }).registerApp({
+      id: 'b',
+      title: 'Beta',
+    });
+
+    const a = wm.open('a');
+    const b = wm.open('b');
+    const { taskbar } = wm.getElements();
+    const pillA = taskbar.querySelector('[data-xwm-task="a"]');
+    const pillB = taskbar.querySelector('[data-xwm-task="b"]');
+
+    const events = [];
+    wm.on('window:blur', (e) => events.push(['blur', e.detail.winId]));
+    wm.on('window:focus', (e) => events.push(['focus', e.detail.winId]));
+
+    wm.focus('a');
+    assert.equal(taskbar.querySelector('[data-xwm-task="a"]'), pillA);
+    assert.equal(taskbar.querySelector('[data-xwm-task="b"]'), pillB);
+    assert.equal(a.el.classList.contains('is-focused'), true);
+    assert.equal(b.el.classList.contains('is-focused'), false);
+    assert.equal(pillA.classList.contains('is-active'), true);
+    assert.equal(pillB.classList.contains('is-active'), false);
+    assert.deepEqual(events, [
+      ['blur', 'b'],
+      ['focus', 'a'],
+    ]);
+
+    wm.setTitle('a', 'Alpha Updated');
+    assert.equal(taskbar.querySelector('[data-xwm-task="a"]'), pillA);
+    assert.equal(pillA.textContent, 'Alpha Updated');
+
+    // Trigger z-index renormalization (> 1000)
+    for (let i = 0; i < 1010; i++) {
+      wm.focus(i % 2 === 0 ? 'b' : 'a');
+    }
+    assert.ok(a.state.zIndex < 50 && b.state.zIndex < 50);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('zero-drift layout persistence, custom storage, serializeState, and fallback', () => {
+  const storage = createMemoryStorage();
+  const env1 = installDomGlobals();
+  const wm1 = createDesktop(env1.document.body, {
+    storage,
+    storageKey: 'persist_test',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    wm1.getElements().workspace._setMockRect(1200, 800);
+    wm1.registerApp({
+      id: 'cfg',
+      title: 'Config',
+      serializeState: (body) => ({ note: body.dataset.note || 'empty' }),
+      onMount(body, ctx) {
+        body.dataset.note = ctx.savedState?.note ?? 'default';
+      },
+    });
+
+    const w1 = wm1.open('cfg', { x: 145, y: 92, w: 420, h: 310 });
+    w1.body.dataset.note = 'persisted-value';
+    wm1.saveLayout({ immediate: true });
+    wm1.destroy();
+  } finally {
+    env1.cleanup();
+  }
+
+  // Reopen in fresh manager with same storage and assert zero coordinate drift
+  const env2 = installDomGlobals();
+  const wm2 = createDesktop(env2.document.body, {
+    storage,
+    storageKey: 'persist_test',
+    saveDebounceMs: 0,
+  });
+  try {
+    wm2.getElements().workspace._setMockRect(1200, 800);
+    let restoredState = null;
+    wm2.registerApp({
+      id: 'cfg',
+      title: 'Config',
+      onMount(_body, ctx) {
+        restoredState = ctx.savedState;
+      },
+    });
+    const ok = wm2.restoreLayout(['cfg']);
+    assert.equal(ok, true);
+    const rect = wm2.getRect('cfg');
+    assert.deepEqual(rect, { x: 145, y: 92, w: 420, h: 310 });
+    assert.deepEqual(restoredState, { note: 'persisted-value' });
+
+    // Corrupted JSON falls back cleanly
+    storage.setItem('persist_test', '{broken-json');
+    const wm3 = createDesktop(env2.document.body, {
+      storage,
+      storageKey: 'persist_test',
+      saveDebounceMs: 0,
+    });
+    wm3.registerApp({
+      id: 'cfg',
+      title: 'Config',
+      defaultRect: { x: 25, y: 25, w: 320, h: 220 },
+    });
+    assert.equal(wm3.restoreLayout(['cfg']), false);
+    assert.deepEqual(wm3.getRect('cfg'), { x: 25, y: 25, w: 320, h: 220 });
+    wm3.destroy();
+  } finally {
+    wm2.destroy();
+    env2.cleanup();
+  }
+});
+
+test('pointer capture drag, lostpointercapture cleanup, and 8-direction resize clamping', () => {
+  const { env, wm } = createMountedDesktop({
+    workspaceWidth: 800,
+    workspaceHeight: 600,
+  });
+
+  try {
+    const resizes = [];
+    wm.registerApp({
+      id: 'box',
+      title: 'Box',
+      defaultRect: { x: 100, y: 100, w: 300, h: 200 },
+      minWidth: 260,
+      minHeight: 160,
+      maxWidth: 500,
+      maxHeight: 400,
+      onResize: (_body, m) => resizes.push(m),
+    });
+
+    const win = wm.open('box');
+    const { workspace } = wm.getElements();
+
+    // Pointer drag with threshold + RAF + clamping + lostpointercapture
+    win.header.dispatchEvent(
+      new env.MockEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 7,
+        clientX: 150,
+        clientY: 110,
+      })
+    );
+    assert.equal(win.header.hasPointerCapture(7), true);
+
+    // Move by >= 4px
+    win.header.dispatchEvent(
+      new env.MockEvent('pointermove', {
+        pointerId: 7,
+        buttons: 1,
+        clientX: 1100,
+        clientY: 900,
+      })
+    );
+    assert.equal(win.el.classList.contains('is-dragging'), true);
+    assert.equal(workspace.classList.contains('is-interacting'), true);
+
+    env.flushRAF();
+    assert.deepEqual(win.getRect(), { x: 500, y: 400, w: 300, h: 200 });
+
+    env.losePointerCapture(win.header, 7);
+    assert.equal(win.el.classList.contains('is-dragging'), false);
+    assert.equal(workspace.classList.contains('is-interacting'), false);
+
+    // North-west resize checks opposite edge pinning + maxWidth clamp
+    const nw = win.el.querySelector('[data-xwm-resize="nw"]');
+    nw.dispatchEvent(
+      new env.MockEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 9,
+        clientX: 500,
+        clientY: 400,
+      })
+    );
+    nw.dispatchEvent(
+      new env.MockEvent('pointermove', {
+        pointerId: 9,
+        buttons: 1,
+        clientX: 100,
+        clientY: 100,
+      })
+    );
+    env.flushRAF();
+    // Original right edge was 500 + 300 = 800; maxWidth=500 -> x=300, w=500
+    // Original bottom edge was 400 + 200 = 600; maxHeight=400 -> y=200, h=400
+    assert.deepEqual(win.getRect(), { x: 300, y: 200, w: 500, h: 400 });
+    assert.ok(resizes.length >= 1);
+
+    // ev.buttons === 0 fallback cleans up safely
+    nw.dispatchEvent(
+      new env.MockEvent('pointermove', {
+        pointerId: 9,
+        buttons: 0,
+        clientX: 250,
+        clientY: 250,
+      })
+    );
+    assert.equal(win.el.classList.contains('is-resizing'), false);
+    assert.equal(workspace.classList.contains('is-interacting'), false);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('keyboard window movement, single-pointer dock menu, and aria-live announcer', () => {
+  const { env, wm } = createMountedDesktop({
+    workspaceWidth: 1000,
+    workspaceHeight: 700,
+  });
+
+  try {
+    wm.registerApp({
+      id: 'kbd',
+      title: 'Keyboard Pane',
+      defaultRect: { x: 100, y: 100, w: 300, h: 200 },
+    });
+    const win = wm.open('kbd');
+    const handle = win.el.querySelector('[data-xwm-act="move"]');
+    const { announcer } = wm.getElements();
+
+    handle.dispatchEvent(
+      new env.MockEvent('keydown', { key: 'ArrowRight', cancelable: true })
+    );
+    assert.equal(win.getRect().x, 116);
+    assert.match(announcer.textContent, /moved right/);
+
+    handle.dispatchEvent(
+      new env.MockEvent('keydown', {
+        key: 'ArrowDown',
+        shiftKey: true,
+        cancelable: true,
+      })
+    );
+    assert.equal(win.getRect().y, 148);
+
+    handle.dispatchEvent(
+      new env.MockEvent('keydown', {
+        key: 'ArrowLeft',
+        altKey: true,
+        cancelable: true,
+      })
+    );
+    assert.equal(win.getRect().x, 112);
+
+    // Click drag handle without dragging opens dock menu
+    handle.click();
+    const menu = win.el.querySelector('[data-xwm-dock-menu="kbd"]');
+    assert.ok(menu);
+    const items = menu.querySelectorAll('.xwm-dock-item');
+    assert.equal(items.length, 5);
+    items[0].click(); // Dock Left
+    assert.deepEqual(win.getRect(), { x: 0, y: 0, w: 500, h: 700 });
+    assert.equal(win.el.querySelector('[data-xwm-dock-menu="kbd"]'), null);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('layouts: tileWindows (grid, horizontal, vertical), cascadeWindows, snapWindow', () => {
+  const { env, wm } = createMountedDesktop({
+    workspaceWidth: 1000,
+    workspaceHeight: 600,
+  });
+
+  try {
+    wm.registerApp({
+      id: 'w',
+      title: 'Pane',
+      singleton: false,
+      defaultRect: { x: 20, y: 20, w: 300, h: 200 },
+    });
+    const w1 = wm.open('w');
+    const w2 = wm.open('w');
+
+    wm.tileWindows('horizontal');
+    assert.deepEqual(w1.getRect(), { x: 0, y: 0, w: 500, h: 600 });
+    assert.deepEqual(w2.getRect(), { x: 500, y: 0, w: 500, h: 600 });
+
+    wm.tileWindows('vertical');
+    assert.deepEqual(w1.getRect(), { x: 0, y: 0, w: 1000, h: 300 });
+    assert.deepEqual(w2.getRect(), { x: 0, y: 300, w: 1000, h: 300 });
+
+    wm.snapWindow(w1.winId, 'bottom-right');
+    assert.deepEqual(w1.getRect(), { x: 500, y: 300, w: 500, h: 300 });
+
+    wm.cascadeWindows(30);
+    assert.equal(w1.getRect().x, 16);
+    assert.equal(w2.getRect().x, 46);
+
+    wm.minimizeAll();
+    assert.equal(w1.state.mode, 'minimized');
+    assert.equal(w2.state.mode, 'minimized');
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('telemetry deduplication, late-join hydration, batch push, and auto-unbind on close', () => {
+  const { env, wm } = createMountedDesktop();
+  try {
+    wm.pushTelemetry('rtt', '2.5ms');
+    assert.equal(wm.getTelemetry('rtt'), '2.5ms');
+
+    let mountEl = null;
+    wm.registerApp({
+      id: 'tel',
+      title: 'Telemetry',
+      onMount(body, ctx) {
+        mountEl = env.document.createElement('span');
+        body.appendChild(mountEl);
+        ctx.bindTelemetry('rtt', mountEl, { format: (v) => `RTT=${v}` });
+      },
+    });
+
+    const win = wm.open('tel');
+    // Late-join hydration from cache
+    assert.equal(mountEl.textContent, 'RTT=2.5ms');
+
+    // Deduplication: pushing same value avoids mutating DOM textContent
+    let writes = 0;
+    const origDesc = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(Object.getPrototypeOf(mountEl)),
+      'textContent'
+    );
+    Object.defineProperty(mountEl, 'textContent', {
+      configurable: true,
+      get: () => origDesc.get.call(mountEl),
+      set: (val) => {
+        writes += 1;
+        origDesc.set.call(mountEl, val);
+      },
+    });
+
+    wm.pushTelemetry('rtt', '2.5ms');
+    assert.equal(writes, 0);
+
+    wm.pushTelemetryBatch({ rtt: '3.1ms', cpu: '42%' });
+    assert.equal(writes, 1);
+    assert.equal(mountEl.textContent, 'RTT=3.1ms');
+
+    // Closing window automatically unbinds ctx.bindTelemetry
+    win.close();
+    wm.pushTelemetry('rtt', '9.9ms');
+    assert.equal(writes, 1);
+    assert.equal(mountEl.textContent, 'RTT=3.1ms');
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('cancelable close hooks, ctx.signal abort, and destroy teardown', () => {
+  const { env, wm } = createMountedDesktop();
+  try {
+    let allowClose = false;
+    let signalAborted = false;
+    let destroyed = false;
+
+    wm.registerApp({
+      id: 'guarded',
+      title: 'Guarded',
+      onMount(_body, ctx) {
+        ctx.signal.addEventListener('abort', () => {
+          signalAborted = true;
+        });
+        ctx.onBeforeClose(() => allowClose);
+        ctx.onDestroy(() => {
+          destroyed = true;
+        });
+      },
+    });
+
+    const win = wm.open('guarded');
+    assert.equal(win.close(), false);
+    assert.equal(signalAborted, false);
+
+    // Event-level cancellation
+    allowClose = true;
+    const off = wm.on('window:beforeclose', (e) => e.preventDefault());
+    assert.equal(win.close(), false);
+    off();
+
+    assert.equal(win.close(), true);
+    assert.equal(signalAborted, true);
+    assert.equal(destroyed, true);
+
+    assert.ok(env.getObserverCount() >= 1);
+    wm.destroy({ removeDom: true });
+    assert.equal(env.getObserverCount(), 0);
+    assert.throws(() => wm.open('guarded'), /destroyed/);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('security: zero unsafe HTML sinks in xwm.js and safe text rendering for XSS payloads', () => {
+  const source = fs.readFileSync(path.join(ROOT_DIR, 'xwm.js'), 'utf8');
+  assert.equal(
+    /\.innerHTML\b|\.outerHTML\b|document\.write\s*\(|\beval\s*\(/.test(source),
+    false,
+    'xwm.js must not contain innerHTML, outerHTML, document.write, or eval'
+  );
+
+  const { env, wm } = createMountedDesktop();
+  try {
+    const payload = '<img src=x onerror=alert(1)>';
+    wm.registerApp({
+      id: 'xss',
+      title: payload,
+      category: '<script>',
+    });
+    const win = wm.open('xss');
+    assert.equal(win.titleEl.textContent, payload);
+    assert.equal(win.el.querySelectorAll('img').length, 0);
+    assert.equal(
+      wm.getElements().startMenu.querySelectorAll('script').length,
+      0
+    );
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('all 8 designs operate orthogonally to dark/light/high-contrast and persist prefs', () => {
+  const storage = createMemoryStorage();
+  const env = installDomGlobals();
+  const wm = createDesktop(env.document.body, {
+    storage,
+    storageKey: 'design_prefs_test',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    assert.deepEqual(wm.getAvailableDesigns(), [...XWM_DESIGNS]);
+    assert.deepEqual(wm.getAvailableThemes(), [...XWM_THEMES]);
+    assert.equal(wm.getDesign(), 'industrial');
+    assert.equal(wm.getTheme(), 'dark');
+
+    const changes = [];
+    wm.on('design:change', (e) => changes.push(e.detail.design));
+
+    for (const design of XWM_DESIGNS) {
+      wm.setDesign(design);
+      assert.equal(wm.getDesign(), design);
+      assert.equal(wm.getElements().root.dataset.xwmDesign, design);
+    }
+    assert.equal(changes.length, XWM_DESIGNS.length);
+    assert.throws(() => wm.setDesign('nonexistent'), /Invalid design/);
+
+    wm.setDesign('nyancat');
+    wm.setTheme('high-contrast');
+    wm.setPanelPosition('top');
+    assert.equal(wm.getSnapshot().design, 'nyancat');
+    assert.equal(wm.getSnapshot().theme, 'high-contrast');
+    assert.equal(wm.getSnapshot().panelPosition, 'top');
+    wm.destroy();
+
+    // Fresh instance with same storage restores saved design/theme/panelPosition
+    const wm2 = createDesktop(env.document.body, {
+      storage,
+      storageKey: 'design_prefs_test',
+      saveDebounceMs: 0,
+    });
+    assert.equal(wm2.getDesign(), 'nyancat');
+    assert.equal(wm2.getTheme(), 'high-contrast');
+    assert.equal(wm2.getPanelPosition(), 'top');
+    wm2.destroy();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('default Start Menu system entries (Settings & Application Manager) + systemApps opt-out', () => {
+  const { env, wm } = createMountedDesktop();
+  try {
+    const { startMenu } = wm.getElements();
+    const sysSection = startMenu.querySelector('[data-xwm-start-system]');
+    assert.ok(sysSection);
+    assert.ok(
+      sysSection.querySelector(`[data-xwm-start-app="${SYSTEM_APP_IDS.SETTINGS}"]`)
+    );
+    assert.ok(
+      sysSection.querySelector(`[data-xwm-start-app="${SYSTEM_APP_IDS.APP_MANAGER}"]`)
+    );
+
+    // Open Settings and interact with design & theme controls
+    const settingsWin = wm.open(SYSTEM_APP_IDS.SETTINGS);
+    const macBtn = settingsWin.body.querySelector('[data-xwm-design-choice="macos"]');
+    const lightBtn = settingsWin.body.querySelector('[data-xwm-theme-choice="light"]');
+    assert.ok(macBtn);
+    assert.ok(lightBtn);
+    macBtn.click();
+    lightBtn.click();
+    assert.equal(wm.getDesign(), 'macos');
+    assert.equal(wm.getTheme(), 'light');
+
+    // Opt-out via systemApps: false
+    const sub = env.document.createElement('div');
+    env.document.body.appendChild(sub);
+    const bare = createDesktop(sub, { storage: null, systemApps: false });
+    assert.equal(bare.getApps().length, 0);
+    assert.equal(
+      bare.getElements().startMenu.querySelector('[data-xwm-start-system]'),
+      null
+    );
+    bare.destroy({ removeDom: true });
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('app icon sanitization and Application Manager addWebApp / removeWebApp with metadata proxy', async () => {
+  const storage = createMemoryStorage();
+  const env = installDomGlobals();
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /\/__xwm_proxy\/meta\?url=/);
+    return {
+      ok: true,
+      async json() {
+        return {
+          url: 'https://example.org/',
+          finalUrl: 'https://example.org/',
+          title: 'Example Remote Site',
+          faviconUrl: 'https://example.org/icon.svg',
+          proxiedFaviconUrl:
+            '/__xwm_proxy/raw?url=https%3A%2F%2Fexample.org%2Ficon.svg',
+        };
+      },
+    };
+  };
+
+  const wm = createDesktop(env.document.body, {
+    storage,
+    storageKey: 'webapp_test',
+    proxyUrl: '/__xwm_proxy',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    // Unsafe javascript: icon URL is rejected
+    wm.registerApp({
+      id: 'unsafe-icon',
+      title: 'Unsafe Icon',
+      icon: 'javascript:alert(1)',
+    });
+    const unsafeSummary = wm.getApps().find((a) => a.id === 'unsafe-icon');
+    assert.equal(unsafeSummary.icon, null);
+
+    // Add web app with omitted title -> auto-resolves title + proxied favicon
+    const added = await wm.addWebApp({
+      url: 'example.org',
+      open: true,
+    });
+    assert.equal(added.title, 'Example Remote Site');
+    assert.equal(
+      added.icon,
+      '/__xwm_proxy/raw?url=https%3A%2F%2Fexample.org%2Ficon.svg'
+    );
+    assert.equal(added.useProxy, true);
+
+    const webWin = wm.getWindow(added.id);
+    assert.ok(webWin);
+    const iframe = webWin.body.querySelector('iframe.xwm-web-frame');
+    assert.ok(iframe);
+    assert.equal(iframe.getAttribute('title'), 'Example Remote Site');
+    assert.equal(
+      iframe.getAttribute('src'),
+      '/__xwm_proxy/frame?url=https%3A%2F%2Fexample.org%2F'
+    );
+    assert.ok(webWin.header.querySelector('img.xwm-app-icon'));
+
+    // Fresh instance restores persisted web apps automatically
+    wm.destroy();
+    const wm2 = createDesktop(env.document.body, {
+      storage,
+      storageKey: 'webapp_test',
+      proxyUrl: '/__xwm_proxy',
+      saveDebounceMs: 0,
+    });
+    assert.equal(wm2.getWebApps().length, 1);
+    assert.equal(wm2.getWebApps()[0].title, 'Example Remote Site');
+
+    // Removing web app cleans registry and storage
+    assert.equal(wm2.removeWebApp(added.id), true);
+    assert.equal(wm2.getWebApps().length, 0);
+    wm2.destroy();
+  } finally {
+    globalThis.fetch = origFetch;
+    env.cleanup();
+  }
+});
+
+test('informational tray clock/date and icon-triggered window-sorting & reset menu', () => {
+  const { env, wm } = createMountedDesktop({
+    workspaceWidth: 1000,
+    workspaceHeight: 600,
+    desktopOpts: {
+      defaultApps: ['a', 'b'],
+    },
+  });
+
+  try {
+    const els = wm.getElements();
+    assert.ok(els.clock);
+    assert.match(
+      els.clock.querySelector('[data-xwm-clock-time]').textContent,
+      /^\d{2}:\d{2}$/
+    );
+    assert.match(
+      els.clock.querySelector('[data-xwm-clock-date]').textContent,
+      /^\d{4}-\d{2}-\d{2}$/
+    );
+
+    wm.registerApp({
+      id: 'a',
+      title: 'Alpha',
+      defaultRect: { x: 20, y: 20, w: 300, h: 200 },
+    }).registerApp({
+      id: 'b',
+      title: 'Beta',
+      defaultRect: { x: 40, y: 40, w: 300, h: 200 },
+    });
+    const winA = wm.open('a');
+    const winB = wm.open('b');
+
+    assert.ok(els.trayMenuBtn);
+    assert.ok(els.trayMenu);
+    assert.equal(els.trayMenu.hidden, true);
+
+    // Open tray menu and trigger Tile Side-by-Side
+    els.trayMenuBtn.click();
+    assert.equal(els.trayMenu.hidden, false);
+    assert.equal(els.trayMenuBtn.getAttribute('aria-expanded'), 'true');
+    const tileHoriz = els.trayMenu.querySelector(
+      '[data-xwm-menu-action="tile-horizontal"]'
+    );
+    assert.ok(tileHoriz);
+    tileHoriz.click();
+    assert.equal(els.trayMenu.hidden, true);
+    assert.deepEqual(winA.getRect(), { x: 0, y: 0, w: 500, h: 600 });
+    assert.deepEqual(winB.getRect(), { x: 500, y: 0, w: 500, h: 600 });
+
+    // Close one window, then use Reset Layout from tray menu -> restores both defaultApps
+    winB.close();
+    assert.equal(wm.getSnapshot().windows.length, 1);
+    els.trayMenuBtn.click();
+    els.trayMenu.querySelector('[data-xwm-menu-action="reset-layout"]').click();
+    assert.equal(wm.getSnapshot().windows.length, 2);
+
+    // Escape closes tray menu and returns focus to button
+    els.trayMenuBtn.click();
+    els.trayMenu.dispatchEvent(
+      new env.MockEvent('keydown', { key: 'Escape', cancelable: true })
+    );
+    assert.equal(els.trayMenu.hidden, true);
+    assert.equal(env.document.activeElement, els.trayMenuBtn);
+
+    // Opt-out check for showClock: false and showTrayMenu: false
+    const sub = env.document.createElement('div');
+    env.document.body.appendChild(sub);
+    const bare = createDesktop(sub, {
+      storage: null,
+      showClock: false,
+      showTrayMenu: false,
+    });
+    assert.equal(bare.getElements().clock, null);
+    assert.equal(bare.getElements().trayMenuBtn, null);
+    bare.destroy({ removeDom: true });
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});
+
+test('custom context menu on desktop, window frames, taskbar pills, body pass-through, and Ctrl+Right-Click native bypass', () => {
+  const { env, wm } = createMountedDesktop({
+    workspaceWidth: 1000,
+    workspaceHeight: 700,
+    desktopOpts: {
+      defaultApps: ['one'],
+    },
+  });
+
+  try {
+    wm.registerApp({
+      id: 'one',
+      title: 'Primary Window',
+      defaultRect: { x: 80, y: 80, w: 360, h: 240 },
+    });
+    const win = wm.open('one');
+    const els = wm.getElements();
+    els.root._setMockRect(1000, 740);
+
+    // 1. Right-click on desktop background opens desktop context menu
+    const desktopEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 120,
+      clientY: 140,
+      ctrlKey: false,
+    });
+    els.workspace.dispatchEvent(desktopEvt);
+    assert.equal(desktopEvt.defaultPrevented, true);
+    const desktopMenu = els.root.querySelector('[data-xwm-context-menu]');
+    assert.ok(desktopMenu);
+    assert.equal(desktopMenu.dataset.xwmContextKind, 'desktop');
+    desktopMenu.querySelector('[data-xwm-menu-action="toggle-theme"]').click();
+    assert.equal(wm.getTheme(), 'light');
+    assert.equal(els.root.querySelector('[data-xwm-context-menu]'), null);
+
+    // 2. Right-click on window titlebar opens window context menu
+    const frameEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 160,
+      clientY: 95,
+      ctrlKey: false,
+    });
+    win.header.dispatchEvent(frameEvt);
+    assert.equal(frameEvt.defaultPrevented, true);
+    const winMenu = els.root.querySelector('[data-xwm-context-menu]');
+    assert.ok(winMenu);
+    assert.equal(winMenu.dataset.xwmContextKind, 'window');
+    assert.equal(winMenu.dataset.xwmContextWin, 'one');
+    winMenu.querySelector('[data-xwm-menu-action="dock-left"]').click();
+    assert.deepEqual(win.getRect(), { x: 0, y: 0, w: 500, h: 700 });
+
+    // 3. Right-click on taskbar pill opens window context menu too
+    const pill = els.taskbar.querySelector('[data-xwm-task="one"]');
+    const pillEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 80,
+      clientY: 710,
+      ctrlKey: false,
+    });
+    pill.dispatchEvent(pillEvt);
+    assert.equal(pillEvt.defaultPrevented, true);
+    const pillMenu = els.root.querySelector('[data-xwm-context-menu]');
+    assert.equal(pillMenu.dataset.xwmContextKind, 'window');
+    pillMenu.querySelector('[data-xwm-menu-action="minimize"]').click();
+    assert.equal(win.state.mode, 'minimized');
+    win.restore();
+
+    // 4. Right-click inside .xwm-body does NOT hijack native browser menu
+    const bodyEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 150,
+      clientY: 200,
+      ctrlKey: false,
+    });
+    win.body.dispatchEvent(bodyEvt);
+    assert.equal(bodyEvt.defaultPrevented, false);
+    assert.equal(els.root.querySelector('[data-xwm-context-menu]'), null);
+
+    // 5. Ctrl + Right-Click on desktop and titlebar opens native browser menu (defaultPrevented === false)
+    wm.openContextMenu({ x: 50, y: 50, kind: 'desktop' });
+    assert.ok(els.root.querySelector('[data-xwm-context-menu]'));
+
+    const ctrlDesktopEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 120,
+      clientY: 140,
+      ctrlKey: true,
+    });
+    els.workspace.dispatchEvent(ctrlDesktopEvt);
+    assert.equal(ctrlDesktopEvt.defaultPrevented, false);
+    assert.equal(els.root.querySelector('[data-xwm-context-menu]'), null);
+
+    const ctrlFrameEvt = new env.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 160,
+      clientY: 95,
+      ctrlKey: true,
+    });
+    win.header.dispatchEvent(ctrlFrameEvt);
+    assert.equal(ctrlFrameEvt.defaultPrevented, false);
+    assert.equal(els.root.querySelector('[data-xwm-context-menu]'), null);
+  } finally {
+    wm.destroy();
+    env.cleanup();
+  }
+});

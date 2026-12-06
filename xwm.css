@@ -1,0 +1,1570 @@
+/* xwm.css - Zero-Dependency X-Window Desktop Manager Stylesheet */
+/* @version 1.0.0 */
+
+@layer xwm {
+  /* Scoped box-sizing reset inside XWM roots only */
+  :where(.xwm-root, .xwm-root *, .xwm-root *::before, .xwm-root *::after) {
+    box-sizing: border-box;
+  }
+
+  /* Base Tokens (Industrial Design + Dark Polarity Default) */
+  :where(.xwm-root) {
+    --xwm-bg-desktop: #0b0d12;
+    --xwm-bg-surface: #11151d;
+    --xwm-bg-elevated: #171c26;
+    --xwm-bg-focused-bar: #1f2736;
+    --xwm-border-subtle: #252c3a;
+    --xwm-border-focus: #4f7cff;
+    --xwm-accent: #4f7cff;
+    --xwm-danger: #d94848;
+    --xwm-text-on-danger: #ffffff;
+    --xwm-grid-dot: #1e2433;
+    --xwm-text-primary: #e4e8f0;
+    --xwm-text-muted: #8b95a7;
+    --xwm-focused-title-color: var(--xwm-text-primary);
+    --xwm-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+    --xwm-shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.72);
+    --xwm-scrollbar-track: #0f131b;
+    --xwm-scrollbar-thumb: #3b465c;
+    --xwm-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --xwm-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --xwm-title-font: var(--xwm-font-mono);
+    --xwm-radius: 0px;
+    --xwm-control-radius: 0px;
+    --xwm-border-w: 1px;
+    --xwm-titlebar-h: 32px;
+    --xwm-panel-h: 36px;
+    --xwm-workspace-pattern: radial-gradient(var(--xwm-grid-dot) 1px, transparent 1px);
+    --xwm-workspace-pattern-size: 20px 20px;
+
+    color-scheme: dark;
+    accent-color: var(--xwm-accent);
+    position: relative;
+    display: grid;
+    grid-template-rows: 1fr var(--xwm-panel-h);
+    width: 100%;
+    height: 100%;
+    min-height: 240px;
+    overflow: hidden;
+    background: var(--xwm-bg-desktop);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-sans);
+    font-size: 13px;
+    line-height: 1.4;
+    border-radius: var(--xwm-radius);
+  }
+
+  /* Base Light Polarity */
+  .xwm-root[data-xwm-theme="light"] {
+    --xwm-bg-desktop: #eef1f6;
+    --xwm-bg-surface: #ffffff;
+    --xwm-bg-elevated: #e5e9f0;
+    --xwm-bg-focused-bar: #d8e2f5;
+    --xwm-border-subtle: #cbd5e1;
+    --xwm-border-focus: #1d4ed8;
+    --xwm-accent: #1d4ed8;
+    --xwm-danger: #b91c1c;
+    --xwm-text-on-danger: #ffffff;
+    --xwm-grid-dot: #cbd5e1;
+    --xwm-text-primary: #111827;
+    --xwm-text-muted: #475569;
+    --xwm-focused-title-color: #111827;
+    --xwm-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    --xwm-shadow-menu: 0 10px 24px rgba(15, 23, 42, 0.18);
+    --xwm-scrollbar-track: #e5e9f0;
+    --xwm-scrollbar-thumb: #94a3b8;
+
+    color-scheme: light;
+  }
+
+  /* =========================================================================
+     DESIGN 2: CLASSIC (Win95 / NT 3D Bevel Chrome)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="classic"] {
+    --xwm-bg-desktop: #173038;
+    --xwm-bg-surface: #2b3038;
+    --xwm-bg-elevated: #363d47;
+    --xwm-bg-focused-bar: #1e429f;
+    --xwm-border-subtle: #57606f;
+    --xwm-border-focus: #60a5fa;
+    --xwm-accent: #3b82f6;
+    --xwm-text-primary: #f1f5f9;
+    --xwm-text-muted: #b8c2d0;
+    --xwm-focused-title-color: #ffffff;
+    --xwm-bevel-light: #5c6675;
+    --xwm-bevel-dark: #14171c;
+    --xwm-radius: 0px;
+    --xwm-control-radius: 0px;
+    --xwm-border-w: 2px;
+    --xwm-title-font: var(--xwm-font-sans);
+    --xwm-workspace-pattern: none;
+    --xwm-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+  }
+
+  .xwm-root[data-xwm-design="classic"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #008080;
+    --xwm-bg-surface: #c0c0c0;
+    --xwm-bg-elevated: #d4d0c8;
+    --xwm-bg-focused-bar: #000080;
+    --xwm-border-subtle: #808080;
+    --xwm-border-focus: #000080;
+    --xwm-accent: #000080;
+    --xwm-text-primary: #000000;
+    --xwm-text-muted: #333333;
+    --xwm-focused-title-color: #ffffff;
+    --xwm-bevel-light: #ffffff;
+    --xwm-bevel-dark: #404040;
+    --xwm-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+    --xwm-scrollbar-track: #dfdfdf;
+    --xwm-scrollbar-thumb: #808080;
+  }
+
+  .xwm-root[data-xwm-design="classic"] .xwm-window {
+    border-color: var(--xwm-bevel-light) var(--xwm-bevel-dark) var(--xwm-bevel-dark) var(--xwm-bevel-light);
+    box-shadow: inset 1px 1px 0 var(--xwm-bevel-light), inset -1px -1px 0 var(--xwm-bevel-dark), var(--xwm-shadow);
+  }
+
+  .xwm-root[data-xwm-design="classic"] .xwm-btn,
+  .xwm-root[data-xwm-design="classic"] .xwm-start-btn,
+  .xwm-root[data-xwm-design="classic"] .xwm-panel-action,
+  .xwm-root[data-xwm-design="classic"] .xwm-tray-menu-btn,
+  .xwm-root[data-xwm-design="classic"] .xwm-task-pill {
+    border-width: 2px;
+    border-color: var(--xwm-bevel-light) var(--xwm-bevel-dark) var(--xwm-bevel-dark) var(--xwm-bevel-light);
+  }
+
+  .xwm-root[data-xwm-design="classic"] .xwm-tray-menu-btn[aria-expanded="true"],
+  .xwm-root[data-xwm-design="classic"] .xwm-task-pill.is-active {
+    border-color: var(--xwm-bevel-dark) var(--xwm-bevel-light) var(--xwm-bevel-light) var(--xwm-bevel-dark);
+    color: var(--xwm-focused-title-color);
+  }
+
+  .xwm-root[data-xwm-design="classic"] .xwm-window.is-focused .xwm-titlebar,
+  .xwm-root[data-xwm-design="classic"] .xwm-window.is-focused .xwm-drag-handle {
+    color: var(--xwm-focused-title-color);
+  }
+
+  /* =========================================================================
+     DESIGN 3: MINIMAL (Swiss Editorial Flat)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="minimal"] {
+    --xwm-bg-desktop: #101215;
+    --xwm-bg-surface: #171a1f;
+    --xwm-bg-elevated: #1c2026;
+    --xwm-bg-focused-bar: #242931;
+    --xwm-border-subtle: #2b3039;
+    --xwm-border-focus: #a1a8b3;
+    --xwm-accent: #cbd5e1;
+    --xwm-text-primary: #f1f5f9;
+    --xwm-text-muted: #94a3b8;
+    --xwm-radius: 4px;
+    --xwm-control-radius: 3px;
+    --xwm-titlebar-h: 34px;
+    --xwm-panel-h: 38px;
+    --xwm-title-font: var(--xwm-font-sans);
+    --xwm-workspace-pattern: none;
+    --xwm-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .xwm-root[data-xwm-design="minimal"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #f5f5f4;
+    --xwm-bg-surface: #ffffff;
+    --xwm-bg-elevated: #fafaf9;
+    --xwm-bg-focused-bar: #eeeeec;
+    --xwm-border-subtle: #dcdcd8;
+    --xwm-border-focus: #18181b;
+    --xwm-accent: #18181b;
+    --xwm-text-primary: #18181b;
+    --xwm-text-muted: #52525b;
+    --xwm-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  }
+
+  /* =========================================================================
+     DESIGN 4: TERMINAL (CRT / TUI Monospace Console)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="terminal"] {
+    --xwm-bg-desktop: #050a07;
+    --xwm-bg-surface: #07110b;
+    --xwm-bg-elevated: #0c1b12;
+    --xwm-bg-focused-bar: #122d1d;
+    --xwm-border-subtle: #1d4d31;
+    --xwm-border-focus: #33ff66;
+    --xwm-accent: #33ff66;
+    --xwm-danger: #ff4d4d;
+    --xwm-text-primary: #b8ffd0;
+    --xwm-text-muted: #68c989;
+    --xwm-focused-title-color: #33ff66;
+    --xwm-radius: 0px;
+    --xwm-control-radius: 0px;
+    --xwm-titlebar-h: 30px;
+    --xwm-panel-h: 34px;
+    --xwm-shadow: none;
+    --xwm-shadow-menu: none;
+    --xwm-scrollbar-track: #050a07;
+    --xwm-scrollbar-thumb: #1d4d31;
+    --xwm-workspace-pattern: repeating-linear-gradient(
+      0deg,
+      rgba(51, 255, 102, 0.045) 0px,
+      rgba(51, 255, 102, 0.045) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+    --xwm-workspace-pattern-size: 100% 4px;
+    font-family: var(--xwm-font-mono);
+  }
+
+  .xwm-root[data-xwm-design="terminal"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #f3f7fc;
+    --xwm-bg-surface: #ffffff;
+    --xwm-bg-elevated: #e6eef8;
+    --xwm-bg-focused-bar: #d4e3f6;
+    --xwm-border-subtle: #9db6d6;
+    --xwm-border-focus: #0b3d91;
+    --xwm-accent: #0b3d91;
+    --xwm-text-primary: #0a2540;
+    --xwm-text-muted: #3d5a80;
+    --xwm-focused-title-color: #0b3d91;
+    --xwm-scrollbar-track: #e6eef8;
+    --xwm-scrollbar-thumb: #7b9bc4;
+    --xwm-workspace-pattern: repeating-linear-gradient(
+      0deg,
+      rgba(11, 61, 145, 0.045) 0px,
+      rgba(11, 61, 145, 0.045) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  }
+
+  .xwm-root[data-xwm-design="terminal"] .xwm-window:not(.is-focused) {
+    border-style: dashed;
+  }
+
+  /* =========================================================================
+     DESIGN 5: FLUENT (Modern Structured Win11-Inspired Chrome)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="fluent"] {
+    --xwm-bg-desktop: #131722;
+    --xwm-bg-surface: #1b202e;
+    --xwm-bg-elevated: #22283a;
+    --xwm-bg-focused-bar: #283148;
+    --xwm-border-subtle: #323c55;
+    --xwm-border-focus: #60a5fa;
+    --xwm-accent: #60a5fa;
+    --xwm-text-primary: #eef2ff;
+    --xwm-text-muted: #9aa7c2;
+    --xwm-radius: 8px;
+    --xwm-control-radius: 4px;
+    --xwm-titlebar-h: 36px;
+    --xwm-panel-h: 40px;
+    --xwm-title-font: var(--xwm-font-sans);
+    --xwm-workspace-pattern: radial-gradient(rgba(96, 165, 250, 0.14) 1px, transparent 1px);
+    --xwm-workspace-pattern-size: 28px 28px;
+    --xwm-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+
+  .xwm-root[data-xwm-design="fluent"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #e8eef7;
+    --xwm-bg-surface: #fcfdff;
+    --xwm-bg-elevated: #f1f5fb;
+    --xwm-bg-focused-bar: #e3ecfa;
+    --xwm-border-subtle: #c8d5e8;
+    --xwm-border-focus: #2563eb;
+    --xwm-accent: #2563eb;
+    --xwm-text-primary: #0f172a;
+    --xwm-text-muted: #475569;
+    --xwm-workspace-pattern: radial-gradient(rgba(37, 99, 235, 0.12) 1px, transparent 1px);
+    --xwm-shadow: 0 14px 36px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  }
+
+  .xwm-root[data-xwm-design="fluent"] .xwm-window {
+    overflow: visible;
+  }
+
+  .xwm-root[data-xwm-design="fluent"] .xwm-titlebar {
+    border-top-left-radius: calc(var(--xwm-radius) - 1px);
+    border-top-right-radius: calc(var(--xwm-radius) - 1px);
+  }
+
+  /* =========================================================================
+     DESIGN 6: MACOS (Left Traffic-Light Controls & Rounded Chrome)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="macos"] {
+    --xwm-bg-desktop: #1b1d24;
+    --xwm-bg-surface: #23262f;
+    --xwm-bg-elevated: #2c303b;
+    --xwm-bg-focused-bar: #343946;
+    --xwm-border-subtle: #3e4454;
+    --xwm-border-focus: #6ea8fe;
+    --xwm-accent: #0a84ff;
+    --xwm-text-primary: #f2f4f8;
+    --xwm-text-muted: #a1a8b8;
+    --xwm-radius: 10px;
+    --xwm-control-radius: 5px;
+    --xwm-titlebar-h: 34px;
+    --xwm-panel-h: 38px;
+    --xwm-title-font: var(--xwm-font-sans);
+    --xwm-workspace-pattern: none;
+    --xwm-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+  }
+
+  .xwm-root[data-xwm-design="macos"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #dde2ea;
+    --xwm-bg-surface: #ffffff;
+    --xwm-bg-elevated: #eceef2;
+    --xwm-bg-focused-bar: #e3e6ec;
+    --xwm-border-subtle: #c5cad4;
+    --xwm-border-focus: #007aff;
+    --xwm-accent: #007aff;
+    --xwm-text-primary: #1c1e21;
+    --xwm-text-muted: #555b66;
+    --xwm-shadow: 0 16px 38px rgba(0, 0, 0, 0.16);
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-titlebar {
+    padding: 0 8px;
+    border-top-left-radius: calc(var(--xwm-radius) - 1px);
+    border-top-right-radius: calc(var(--xwm-radius) - 1px);
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-controls {
+    order: -2;
+    gap: 2px;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-drag-handle {
+    order: 2;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-title {
+    text-align: center;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn[data-act="close"] {
+    order: 1;
+    background: #ff5f56;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn[data-act="min"] {
+    order: 2;
+    background: #ffbd2e;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn[data-act="max"] {
+    order: 3;
+    background: #27c93f;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn {
+    padding: 5px;
+    border: 0;
+    border-radius: 50%;
+    background-clip: content-box;
+    color: transparent;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-window:not(.is-focused) .xwm-btn {
+    background: var(--xwm-border-subtle);
+    background-clip: content-box;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-controls:hover .xwm-btn,
+  .xwm-root[data-xwm-design="macos"] .xwm-btn:focus-visible {
+    color: #1a1a1a;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn-close:hover {
+    background: #e0443e;
+    background-clip: content-box;
+    color: #1a1a1a;
+  }
+
+  /* =========================================================================
+     DESIGN 7: RETRO CDE (Amber / Sculpted Motif Workstation)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="retro-cde"] {
+    --xwm-bg-desktop: #141008;
+    --xwm-bg-surface: #1d170c;
+    --xwm-bg-elevated: #2a2112;
+    --xwm-bg-focused-bar: #3f3016;
+    --xwm-border-subtle: #5c4620;
+    --xwm-border-focus: #ffb000;
+    --xwm-accent: #ffb000;
+    --xwm-danger: #e0533c;
+    --xwm-text-primary: #ffe2a8;
+    --xwm-text-muted: #c29b59;
+    --xwm-focused-title-color: #ffcc4d;
+    --xwm-bevel-light: #6e5428;
+    --xwm-bevel-dark: #0a0804;
+    --xwm-radius: 0px;
+    --xwm-control-radius: 0px;
+    --xwm-border-w: 2px;
+    --xwm-titlebar-h: 32px;
+    --xwm-workspace-pattern: linear-gradient(90deg, rgba(255, 176, 0, 0.04) 1px, transparent 1px),
+      linear-gradient(rgba(255, 176, 0, 0.04) 1px, transparent 1px);
+    --xwm-workspace-pattern-size: 24px 24px;
+    --xwm-shadow: 3px 3px 0 rgba(0, 0, 0, 0.65);
+  }
+
+  .xwm-root[data-xwm-design="retro-cde"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #5e7482;
+    --xwm-bg-surface: #d9d4c7;
+    --xwm-bg-elevated: #c9c3b4;
+    --xwm-bg-focused-bar: #9b5244;
+    --xwm-border-subtle: #7d7668;
+    --xwm-border-focus: #9b5244;
+    --xwm-accent: #9b5244;
+    --xwm-text-primary: #1a1815;
+    --xwm-text-muted: #454038;
+    --xwm-focused-title-color: #ffffff;
+    --xwm-bevel-light: #f2ede2;
+    --xwm-bevel-dark: #5e594f;
+    --xwm-workspace-pattern: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+      linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+    --xwm-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35);
+    --xwm-scrollbar-track: #bfb8a8;
+    --xwm-scrollbar-thumb: #7d7668;
+  }
+
+  .xwm-root[data-xwm-design="retro-cde"] .xwm-window {
+    border-color: var(--xwm-bevel-light) var(--xwm-bevel-dark) var(--xwm-bevel-dark) var(--xwm-bevel-light);
+    outline: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-root[data-xwm-design="retro-cde"] .xwm-window.is-focused {
+    outline: 1px solid var(--xwm-border-focus);
+  }
+
+  .xwm-root[data-xwm-design="retro-cde"] .xwm-window.is-focused .xwm-titlebar,
+  .xwm-root[data-xwm-design="retro-cde"] .xwm-window.is-focused .xwm-drag-handle {
+    color: var(--xwm-focused-title-color);
+  }
+
+  /* =========================================================================
+     DESIGN 8: NYANCAT (Cosmic Pixel Starfield + 6-Band Rainbow Accent)
+     ========================================================================= */
+  .xwm-root[data-xwm-design="nyancat"] {
+    --xwm-bg-desktop: #0f3860;
+    --xwm-bg-surface: #132c4c;
+    --xwm-bg-elevated: #1b3a63;
+    --xwm-bg-focused-bar: #284b7a;
+    --xwm-border-subtle: #3d6aa3;
+    --xwm-border-focus: #ff99cc;
+    --xwm-accent: #ff66b2;
+    --xwm-danger: #ff3355;
+    --xwm-text-primary: #ffffff;
+    --xwm-text-muted: #b8dcff;
+    --xwm-focused-title-color: #ffffff;
+    --xwm-nyan-rainbow: linear-gradient(
+      90deg,
+      #ff0000 0% 16.66%,
+      #ff9900 16.66% 33.33%,
+      #ffff00 33.33% 50%,
+      #33ff00 50% 66.66%,
+      #0099ff 66.66% 83.33%,
+      #6633ff 83.33% 100%
+    );
+    --xwm-radius: 0px;
+    --xwm-control-radius: 0px;
+    --xwm-border-w: 2px;
+    --xwm-title-font: var(--xwm-font-mono);
+    --xwm-shadow: 4px 4px 0 rgba(5, 16, 36, 0.75);
+    --xwm-scrollbar-track: #0b2642;
+    --xwm-scrollbar-thumb: #ff99cc;
+    --xwm-workspace-pattern: radial-gradient(#ffffff 1.5px, transparent 1.5px),
+      radial-gradient(#ff99cc 1px, transparent 1px),
+      radial-gradient(#66ccff 1px, transparent 1px);
+    --xwm-workspace-pattern-size: 64px 64px, 48px 48px, 80px 80px;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"][data-xwm-theme="light"] {
+    --xwm-bg-desktop: #e8f4ff;
+    --xwm-bg-surface: #ffffff;
+    --xwm-bg-elevated: #fff0f7;
+    --xwm-bg-focused-bar: #ffd9ec;
+    --xwm-border-subtle: #a3c8eb;
+    --xwm-border-focus: #d63384;
+    --xwm-accent: #d63384;
+    --xwm-text-primary: #102a43;
+    --xwm-text-muted: #486581;
+    --xwm-focused-title-color: #102a43;
+    --xwm-shadow: 4px 4px 0 rgba(16, 42, 67, 0.16);
+    --xwm-scrollbar-track: #e8f4ff;
+    --xwm-scrollbar-thumb: #d63384;
+    --xwm-workspace-pattern: radial-gradient(#d63384 1px, transparent 1px),
+      radial-gradient(#0099ff 1px, transparent 1px);
+    --xwm-workspace-pattern-size: 56px 56px, 40px 40px;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"] .xwm-workspace {
+    background-position: 0 0, 20px 28px, 42px 14px;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"] .xwm-window.is-focused .xwm-titlebar {
+    border-bottom: 3px solid transparent;
+    border-image: var(--xwm-nyan-rainbow) 1;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"] .xwm-panel {
+    border-top: 3px solid transparent;
+    border-image: var(--xwm-nyan-rainbow) 1;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"][data-xwm-panel-pos="top"] .xwm-panel {
+    border-top: 0;
+    border-bottom: 3px solid transparent;
+    border-image: var(--xwm-nyan-rainbow) 1;
+  }
+
+  /* =========================================================================
+     HIGH-CONTRAST OVERRIDE (Guaranteed WCAG AAA across ALL 8 Designs)
+     ========================================================================= */
+  .xwm-root[data-xwm-theme="high-contrast"],
+  .xwm-root[data-xwm-design][data-xwm-theme="high-contrast"] {
+    --xwm-bg-desktop: #000000;
+    --xwm-bg-surface: #000000;
+    --xwm-bg-elevated: #0a0a0a;
+    --xwm-bg-focused-bar: #1a1a00;
+    --xwm-border-subtle: #a3a3a3;
+    --xwm-border-focus: #ffd400;
+    --xwm-accent: #ffd400;
+    --xwm-danger: #ff3b3b;
+    --xwm-text-on-danger: #000000;
+    --xwm-grid-dot: #2e2e2e;
+    --xwm-text-primary: #ffffff;
+    --xwm-text-muted: #e5e5e5;
+    --xwm-focused-title-color: #ffd400;
+    --xwm-bevel-light: #ffffff;
+    --xwm-bevel-dark: #a3a3a3;
+    --xwm-shadow: none;
+    --xwm-shadow-menu: none;
+    --xwm-scrollbar-track: #000000;
+    --xwm-scrollbar-thumb: #ffffff;
+    --xwm-workspace-pattern: none;
+
+    color-scheme: dark;
+  }
+
+  .xwm-root[data-xwm-design="nyancat"][data-xwm-theme="high-contrast"] .xwm-window.is-focused .xwm-titlebar,
+  .xwm-root[data-xwm-design="nyancat"][data-xwm-theme="high-contrast"] .xwm-panel {
+    border-image: none;
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-root[data-xwm-design="macos"][data-xwm-theme="high-contrast"] .xwm-btn {
+    border: 1px solid #ffffff;
+    border-radius: 0;
+    padding: 0 5px;
+    background: #000000;
+    color: #ffffff;
+    font-size: 11px;
+  }
+
+  /* Viewport Lock (strictly scoped to fullscreen desktop shells; never 100vw) */
+  html:has(.xwm-root[data-xwm-fullscreen]),
+  body:has(.xwm-root[data-xwm-fullscreen]) {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .xwm-root[data-xwm-fullscreen] {
+    width: 100%;
+    height: 100dvh;
+  }
+
+  .xwm-root[data-xwm-panel-pos="top"] {
+    grid-template-rows: var(--xwm-panel-h) 1fr;
+  }
+
+  /* Focus ring standard across XWM chrome */
+  .xwm-root :is(button, a, input, [tabindex]):focus-visible {
+    outline: 2px solid var(--xwm-border-focus);
+    outline-offset: -2px;
+  }
+
+  /* Workspace Canvas */
+  .xwm-workspace {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--xwm-bg-desktop);
+    background-image: var(--xwm-workspace-pattern);
+    background-size: var(--xwm-workspace-pattern-size);
+  }
+
+  .xwm-workspace.is-interacting iframe {
+    pointer-events: none;
+  }
+
+  /* Window Shell (Compositor Geometry + Containment) */
+  .xwm-window {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--xwm-w);
+    height: var(--xwm-h);
+    transform: translate3d(var(--xwm-x), var(--xwm-y), 0);
+    display: grid;
+    grid-template-rows: var(--xwm-titlebar-h) 1fr;
+    background: var(--xwm-bg-surface);
+    border: var(--xwm-border-w) solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-radius);
+    contain: layout style;
+  }
+
+  .xwm-window.is-dragging {
+    will-change: transform;
+  }
+
+  .xwm-window.is-focused {
+    border-color: var(--xwm-border-focus);
+    box-shadow: var(--xwm-shadow);
+  }
+
+  .xwm-root[data-xwm-theme="high-contrast"] .xwm-window.is-focused {
+    box-shadow: inset 0 0 0 1px var(--xwm-border-focus);
+  }
+
+  .xwm-window[data-mode="minimized"] {
+    display: none;
+  }
+
+  .xwm-window[data-mode="maximized"] {
+    transform: translate3d(0, 0, 0);
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  /* Titlebar & Chrome Controls */
+  .xwm-titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 4px;
+    background: var(--xwm-bg-elevated);
+    border-bottom: 1px solid var(--xwm-border-subtle);
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    min-width: 0;
+  }
+
+  .xwm-window.is-dragging .xwm-titlebar,
+  .xwm-titlebar:active {
+    cursor: grabbing;
+  }
+
+  .xwm-window[data-mode="maximized"] .xwm-titlebar {
+    cursor: default;
+  }
+
+  .xwm-window.is-focused .xwm-titlebar {
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-window.is-focused .xwm-title {
+    color: var(--xwm-focused-title-color);
+  }
+
+  .xwm-app-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    object-fit: contain;
+    display: block;
+  }
+
+  .xwm-app-icon[hidden] {
+    display: none;
+  }
+
+  .xwm-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--xwm-control-radius);
+    background: transparent;
+    color: var(--xwm-text-muted);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: -0.05em;
+    cursor: grab;
+    flex-shrink: 0;
+  }
+
+  .xwm-drag-handle:hover,
+  .xwm-drag-handle[aria-expanded="true"] {
+    border-color: var(--xwm-border-subtle);
+    color: var(--xwm-text-primary);
+    background: var(--xwm-bg-surface);
+  }
+
+  .xwm-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--xwm-title-font);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-controls {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .xwm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 5px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .xwm-btn:hover {
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-btn-close:hover {
+    background: var(--xwm-danger);
+    border-color: var(--xwm-danger);
+    color: var(--xwm-text-on-danger);
+  }
+
+  /* Isolated Window Body & Container Queries */
+  .xwm-body {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px;
+    contain: layout style paint;
+    container-type: inline-size;
+    container-name: xwm-window;
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-body.xwm-body-flush {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Embedded Web App Toolbar & Iframe */
+  .xwm-web-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    background: var(--xwm-bg-elevated);
+    border-bottom: 1px solid var(--xwm-border-subtle);
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  .xwm-web-url {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 3px 6px;
+    border: 1px solid var(--xwm-border-subtle);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-muted);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-web-ext {
+    text-decoration: none;
+  }
+
+  .xwm-web-frame {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+    background: #ffffff;
+  }
+
+  /* Built-In System Tool UI (Settings & Application Manager) */
+  .xwm-sys-view {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-family: var(--xwm-font-sans);
+  }
+
+  .xwm-sys-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-sys-section:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .xwm-sys-heading {
+    margin: 0;
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--xwm-text-muted);
+  }
+
+  .xwm-sys-design-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+  }
+
+  .xwm-sys-design-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 8px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    color: var(--xwm-text-primary);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .xwm-sys-design-card:hover {
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-sys-design-card.is-active {
+    border-color: var(--xwm-border-focus);
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-sys-swatches {
+    display: inline-flex;
+    gap: 4px;
+    margin-bottom: 2px;
+  }
+
+  .xwm-sys-swatch {
+    width: 14px;
+    height: 10px;
+    border: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-sys-card-title {
+    font-family: var(--xwm-font-mono);
+    font-size: 12px;
+    color: var(--xwm-text-primary);
+  }
+
+  .xwm-sys-card-desc {
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+  }
+
+  .xwm-sys-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .xwm-sys-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .xwm-sys-btn:hover:not(:disabled) {
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-sys-btn.is-active,
+  .xwm-sys-btn.is-primary {
+    border-color: var(--xwm-border-focus);
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-sys-btn-danger:hover:not(:disabled) {
+    background: var(--xwm-danger);
+    border-color: var(--xwm-danger);
+    color: var(--xwm-text-on-danger);
+  }
+
+  .xwm-sys-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .xwm-sys-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .xwm-sys-inline-form {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .xwm-sys-two-col {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  @container xwm-window (min-width: 420px) {
+    .xwm-sys-two-col {
+      grid-template-columns: 2fr 1fr;
+    }
+  }
+
+  .xwm-sys-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .xwm-sys-label {
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+  }
+
+  .xwm-sys-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 12px;
+  }
+
+  .xwm-sys-check-row {
+    display: flex;
+    align-items: center;
+  }
+
+  .xwm-sys-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--xwm-text-primary);
+    cursor: pointer;
+  }
+
+  .xwm-sys-status {
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+  }
+
+  .xwm-sys-app-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .xwm-sys-app-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    min-width: 0;
+  }
+
+  .xwm-sys-app-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .xwm-sys-app-info strong {
+    font-family: var(--xwm-font-mono);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-sys-app-url {
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 8-Direction Resize Handles */
+  .xwm-resize {
+    position: absolute;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    z-index: 2;
+  }
+
+  .xwm-window[data-mode="maximized"] .xwm-resize {
+    display: none;
+  }
+
+  .xwm-resize-n { top: -3px; left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
+  .xwm-resize-s { bottom: -3px; left: 6px; right: 6px; height: 6px; cursor: ns-resize; }
+  .xwm-resize-e { right: -3px; top: 6px; bottom: 6px; width: 6px; cursor: ew-resize; }
+  .xwm-resize-w { left: -3px; top: 6px; bottom: 6px; width: 6px; cursor: ew-resize; }
+  .xwm-resize-nw { top: -4px; left: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+  .xwm-resize-ne { top: -4px; right: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+  .xwm-resize-sw { bottom: -4px; left: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+  .xwm-resize-se { bottom: -4px; right: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+
+  /* Single-Pointer Window Reposition / Dock Menu */
+  .xwm-dock-menu {
+    position: absolute;
+    top: calc(var(--xwm-titlebar-h) - 1px);
+    left: 4px;
+    min-width: 148px;
+    background: var(--xwm-bg-elevated);
+    border: 1px solid var(--xwm-border-focus);
+    border-radius: var(--xwm-control-radius);
+    box-shadow: var(--xwm-shadow-menu);
+    z-index: 5;
+  }
+
+  .xwm-dock-item {
+    display: block;
+    width: 100%;
+    min-height: 26px;
+    padding: 4px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .xwm-dock-item:not(:last-child) {
+    border-bottom: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-dock-item:hover,
+  .xwm-dock-item:focus-visible {
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  /* Bottom / Top Panel, Taskbar & System Tray */
+  .xwm-panel {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    background: var(--xwm-bg-elevated);
+    border-top: 1px solid var(--xwm-border-subtle);
+    -webkit-user-select: none;
+    user-select: none;
+    z-index: 2000;
+  }
+
+  .xwm-root[data-xwm-panel-pos="top"] .xwm-panel {
+    border-top: 0;
+    border-bottom: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-start-btn,
+  .xwm-panel-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .xwm-start-btn:hover,
+  .xwm-panel-action:hover {
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-taskbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-task-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    max-width: 190px;
+    padding: 0 8px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-muted);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .xwm-task-label {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-task-pill:hover {
+    border-color: var(--xwm-border-focus);
+    color: var(--xwm-text-primary);
+  }
+
+  .xwm-task-pill.is-active {
+    border-color: var(--xwm-border-focus);
+    color: var(--xwm-text-primary);
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-task-pill.is-minimized {
+    opacity: 0.55;
+  }
+
+  .xwm-tray {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .xwm-tray-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 0 7px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    white-space: nowrap;
+  }
+
+  .xwm-tray-badge strong {
+    color: var(--xwm-text-primary);
+    font-weight: 600;
+  }
+
+  .xwm-tray-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0 5px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .xwm-tray-menu-btn:hover,
+  .xwm-tray-menu-btn[aria-expanded="true"] {
+    border-color: var(--xwm-border-focus);
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-tray-clock {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-end;
+    line-height: 1.1;
+    min-height: 26px;
+    padding: 2px 8px;
+    border-left: 1px solid var(--xwm-border-subtle);
+    font-family: var(--xwm-font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: default;
+  }
+
+  .xwm-clock-time {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--xwm-text-primary);
+  }
+
+  .xwm-clock-date {
+    font-size: 10px;
+    color: var(--xwm-text-muted);
+  }
+
+  /* Tray Window-Actions Menu & Cursor-Anchored Context Menu */
+  .xwm-tray-menu {
+    position: absolute;
+    right: 8px;
+    bottom: calc(var(--xwm-panel-h) + 4px);
+    min-width: 216px;
+    max-width: calc(100% - 16px);
+    max-height: 75%;
+    overflow-y: auto;
+    padding: 3px 0;
+    background: var(--xwm-bg-elevated);
+    border: 1px solid var(--xwm-border-focus);
+    border-radius: var(--xwm-control-radius);
+    box-shadow: var(--xwm-shadow-menu);
+    z-index: 2600;
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-root[data-xwm-panel-pos="top"] .xwm-tray-menu {
+    top: calc(var(--xwm-panel-h) + 4px);
+    bottom: auto;
+  }
+
+  .xwm-tray-menu[hidden] {
+    display: none;
+  }
+
+  .xwm-context-menu {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform: translate3d(var(--xwm-ctx-x, 0px), var(--xwm-ctx-y, 0px), 0);
+    min-width: 204px;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    padding: 3px 0;
+    background: var(--xwm-bg-elevated);
+    border: 1px solid var(--xwm-border-focus);
+    border-radius: var(--xwm-control-radius);
+    box-shadow: var(--xwm-shadow-menu);
+    z-index: 3000;
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 28px;
+    padding: 4px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .xwm-menu-item:hover:not(:disabled),
+  .xwm-menu-item:focus-visible:not(:disabled) {
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .xwm-menu-item.is-checked .xwm-menu-mark {
+    color: var(--xwm-accent);
+    font-weight: 700;
+  }
+
+  .xwm-menu-item-danger:hover:not(:disabled),
+  .xwm-menu-item-danger:focus-visible:not(:disabled) {
+    background: var(--xwm-danger);
+    color: var(--xwm-text-on-danger);
+  }
+
+  .xwm-menu-label {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-menu-hint {
+    color: var(--xwm-text-muted);
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .xwm-menu-sep {
+    height: 1px;
+    margin: 3px 0;
+    border: 0;
+    background: var(--xwm-border-subtle);
+  }
+
+  /* Windows-Style Two-Section Start Launcher Popup */
+  .xwm-start-menu {
+    position: absolute;
+    left: 8px;
+    bottom: calc(var(--xwm-panel-h) + 4px);
+    width: 300px;
+    max-width: calc(100% - 16px);
+    max-height: 65%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--xwm-bg-elevated);
+    border: 1px solid var(--xwm-border-focus);
+    border-radius: var(--xwm-control-radius);
+    box-shadow: var(--xwm-shadow-menu);
+    z-index: 2500;
+  }
+
+  .xwm-root[data-xwm-panel-pos="top"] .xwm-start-menu {
+    top: calc(var(--xwm-panel-h) + 4px);
+    bottom: auto;
+  }
+
+  .xwm-start-menu[hidden] {
+    display: none;
+  }
+
+  .xwm-start-apps {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-start-empty {
+    padding: 12px 10px;
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    color: var(--xwm-text-muted);
+  }
+
+  .xwm-start-system {
+    flex-shrink: 0;
+    border-top: 1px solid var(--xwm-border-subtle);
+    background: var(--xwm-bg-surface);
+  }
+
+  .xwm-start-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .xwm-start-item:not(:last-child) {
+    border-bottom: 1px solid var(--xwm-border-subtle);
+  }
+
+  .xwm-start-item:hover,
+  .xwm-start-item:focus-visible {
+    background: var(--xwm-bg-focused-bar);
+  }
+
+  .xwm-start-cat {
+    color: var(--xwm-text-muted);
+    flex-shrink: 0;
+  }
+
+  .xwm-start-title {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Visually Hidden Live Announcer */
+  .xwm-sr-only:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  /* Touch / Coarse Pointer Target Expansion */
+  @media (pointer: coarse) {
+    .xwm-btn,
+    .xwm-drag-handle {
+      min-width: 32px;
+      min-height: 32px;
+    }
+
+    .xwm-start-btn,
+    .xwm-panel-action,
+    .xwm-tray-menu-btn,
+    .xwm-task-pill {
+      min-height: 32px;
+    }
+
+    .xwm-tray-menu-btn {
+      min-width: 32px;
+    }
+
+    .xwm-resize-n,
+    .xwm-resize-s {
+      height: 12px;
+    }
+
+    .xwm-resize-e,
+    .xwm-resize-w {
+      width: 12px;
+    }
+  }
+
+  /* Forced Colors / High-Contrast OS Mode Compatibility */
+  @media (forced-colors: active) {
+    .xwm-window,
+    .xwm-panel,
+    .xwm-start-menu,
+    .xwm-tray-menu,
+    .xwm-context-menu,
+    .xwm-dock-menu,
+    .xwm-btn,
+    .xwm-start-btn,
+    .xwm-panel-action,
+    .xwm-tray-menu-btn,
+    .xwm-task-pill,
+    .xwm-tray-badge,
+    .xwm-sys-btn,
+    .xwm-sys-design-card {
+      border-color: ButtonBorder;
+      background: Canvas;
+      color: CanvasText;
+    }
+
+    .xwm-window.is-focused,
+    .xwm-task-pill.is-active,
+    .xwm-sys-design-card.is-active {
+      border-color: Highlight;
+      outline: 2px solid Highlight;
+    }
+  }
+
+  /* Legacy WebKit Scrollbar Fallback (strictly after standard scrollbar-color) */
+  @supports not (scrollbar-color: auto) {
+    .xwm-body,
+    .xwm-taskbar,
+    .xwm-start-apps {
+      scrollbar-width: auto;
+    }
+
+    .xwm-body::-webkit-scrollbar,
+    .xwm-taskbar::-webkit-scrollbar,
+    .xwm-start-apps::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+
+    .xwm-body::-webkit-scrollbar-thumb,
+    .xwm-taskbar::-webkit-scrollbar-thumb,
+    .xwm-start-apps::-webkit-scrollbar-thumb {
+      background: var(--xwm-scrollbar-thumb);
+    }
+
+    .xwm-body::-webkit-scrollbar-track,
+    .xwm-taskbar::-webkit-scrollbar-track,
+    .xwm-start-apps::-webkit-scrollbar-track {
+      background: var(--xwm-scrollbar-track);
+    }
+  }
+}
