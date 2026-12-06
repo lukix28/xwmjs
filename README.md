@@ -233,6 +233,8 @@ Browser automation and E2E agents can locate every shell part reliably without b
 | :--- | :--- |
 | `[data-xwm-root]` | Root shell (`data-xwm-theme`, `data-xwm-fullscreen`, `data-xwm-panel-pos`) |
 | `[data-xwm-workspace]` | Clamped desktop canvas container |
+| `[data-xwm-desktop-icons]` | Interactive desktop icon layer (`role="listbox"`) |
+| `[data-xwm-desktop-icon="<appId>"]` | Draggable desktop shortcut button (`role="option"`, `aria-selected`) |
 | `[data-xwm-start-btn]` / `[data-xwm-start-menu]` | Launcher button (`aria-expanded`) and menu container |
 | `[data-xwm-start-app="<appId>"]` | Launcher button for a specific registered app |
 | `[data-xwm-window="<winId>"]` | Window shell (`role="dialog"`, `data-xwm-app`, `data-mode`) |
@@ -396,6 +398,8 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `panelPosition` | `'bottom' \| 'top'` | `'bottom'` | Positions the panel bar at bottom or top |
 | `systemApps` | `boolean \| { settings?, appManager? }` | `true` | Registers default Start Menu `Settings` & `Application Manager` |
 | `proxyUrl` | `string \| null` | `'/__xwm_proxy'` (HTTP/S) | Base URL for the CORS/frame proxy (`null` disables) |
+| `desktopIcons` | `boolean \| DesktopIconsOption` | `true` | Enables desktop shortcuts (`show`, `includeSystem`, `arrange`, `cellWidth`, `cellHeight`) |
+| `desktopBackground` | `{ color?, image?, fit? }` | `{ fit: 'cover' }` | Initial custom background color, wallpaper image URL/Data URI, and fit mode |
 | `fullscreen` | `boolean` | Auto (`true` on `body`) | Locks host container to `100dvh` when `true` |
 | `storageKey` | `string` | `'xwm_desktop_layout_v1'` | Key used when persisting layout JSON |
 | `storage` | `StorageAdapter \| null` | `localStorage` | Custom storage adapter or `null` to disable |
@@ -445,6 +449,11 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `setProxyUrl(url)` / `getProxyUrl()` | `void` / `string \| null` | Updates or disables the CORS/frame proxy endpoint |
 | `addWebApp(config)` | `Promise<WebAppEntry>` | Resolves `<title>` + favicon via proxy, registers & persists a site as an app |
 | `registerWebApp(def)` / `removeWebApp(appId)` / `getWebApps()` | `WebAppEntry` / `boolean` / `WebAppEntry[]` | Synchronous web-app registration, removal, and inspection |
+| `arrangeDesktopIcons(strategy?)` | `void` | Auto-arranges visible desktop shortcuts into `'column'` or `'row'` grid |
+| `setDesktopIconsVisible(v)` / `getDesktopIconsVisible()` | `void` / `boolean` | Shows or hides the desktop icons layer (`${storageKey}:prefs`) |
+| `setDesktopIconPinned(appId, p)` / `isDesktopIconPinned(appId)` | `void` / `boolean` | Pins or hides any registered app shortcut on the desktop |
+| `setDesktopIconPosition(appId, pos)` / `getDesktopIcons()` | `void` / `DesktopIconEntry[]` | Sets clamped shortcut coordinates or reads all visible desktop icons |
+| `setDesktopBackground(opts)` / `resetDesktopBackground()` / `getDesktopBackground()` | `{ ok, error? }` / `DesktopBackgroundState` | Sets custom color, wallpaper image URL/Data URI, and fit (`'cover'\|'contain'\|'tile'\|'center'\|'stretch'`) |
 | `openContextMenu(opts)` / `closeContextMenu()` | `HTMLElement \| null` / `void` | Programmatically open or dismiss custom context menus |
 | `getSnapshot()` / `getElements()` | `DesktopSnapshot` / `ShellElements` | Introspection JSON and DOM node references |
 | `on(eventName, handler, options?)` | `() => void` | Typed event subscription returning unsubscribe callback |
@@ -463,7 +472,7 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 - `onResize(fn)`, `onFocus(fn)`, `onBlur(fn)`, `onBeforeClose(fn)`, `onDestroy(fn)`
 
 Dispatched `CustomEvent` names on `wm` (`wm.on(event, e => e.detail)`):
-`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `layout:tile`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `contextmenu:open`, `destroy`.
+`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `layout:tile`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `icons:change`, `background:change`, `contextmenu:open`, `destroy`.
 
 </details>
 
@@ -494,7 +503,8 @@ Three polarity/contrast presets apply orthogonally via `wm.setTheme(...)` or `da
 
 Like Windows, the Start Menu renders user/web apps in a scrollable top list and pins built-in system tools in the bottom footer (opt out via `systemApps: false`):
 
-- **Settings (`xwm:settings`)**: Switch between all 8 Designs, toggle `Dark` / `Light` / `High Contrast`, move the panel (`Bottom` / `Top`), trigger layout actions (`Tile` / `Cascade`), and configure/test the CORS proxy endpoint. Preferences persist automatically under `${storageKey}:prefs`.
+- **Settings (`xwm:settings`)**: Switch between all 8 Designs, toggle `Dark` / `Light` / `High Contrast`, set a **custom desktop background color** and upload a **custom wallpaper image** (`cover` / `contain` / `tile` / `center` / `stretch`, auto-optimized for `localStorage`), toggle or arrange **Desktop Icons**, move the panel (`Bottom` / `Top`), trigger layout actions (`Tile` / `Cascade`), and configure/test the CORS proxy endpoint. Preferences persist under `${storageKey}:prefs` and `${storageKey}:wallpaper`.
+- **Desktop Icons (`[data-xwm-desktop-icons]`)**: User apps (`system: false`) and web apps added via **Application Manager** automatically render as interactive desktop shortcuts (single-click select, double-click / `Enter` open, free drag clamped to workspace, spatial arrow-key navigation, `Alt + Arrow` nudging, right-click `Open` / `Pin` / `Remove` / `Arrange Icons`). Right-click any entry in `APPS` to pin/unpin `Settings` or `Application Manager` to the desktop; icon coordinates & pins persist under `${storageKey}:icons`.
 - **Application Manager (`xwm:app-manager`)**: Add any website URL as a persistent desktop application. Leave **App Name** blank to auto-detect the remote page's `<title>` and load its favicon as the app icon across the Start Menu, window titlebar, and taskbar pill.
 
 ```javascript
@@ -567,7 +577,8 @@ Because all rules live inside `@layer xwm`, unlayered CSS or custom tokens on `.
 | :--- | :--- | :--- |
 | **Move Window (Keyboard)** | Focus `::` handle -> `ArrowLeft/Right/Up/Down` | Nudges window `16px` (`Shift`: `48px`, `Alt`: `4px`) within bounds |
 | **Reposition Menu (Single-Pointer / Keyboard)** | Click `::` or press `Enter` / `Space` on `::` | Opens menu with `Dock Left`, `Dock Right`, `Center`, `Maximize`, `Tile All` |
-| **Desktop & Window Context Menu** | Right-click workspace, window frame, or taskbar pill | Opens X11/Windows-style context menu (tile, dock, minimize, maximize, close, theme, reset); right-click inside `.xwm-body` stays native |
+| **Desktop & Window Context Menu** | Right-click workspace, icon, window frame, or taskbar pill | Opens X11/Windows-style context menu (open/pin icon, arrange icons, tile, dock, minimize, maximize, close, theme, reset); right-click inside `.xwm-body` stays native |
+| **Desktop Icons Navigation** | Focus desktop icon -> `Arrow` keys / `Enter` / `Alt + Arrow` | Spatial 2D focus navigation between shortcuts, `Enter`/`Space` or double-click to launch, `Alt + Arrow` to nudge position |
 | **Native Browser Context Menu** | `Ctrl + Right-Click` anywhere | Bypasses custom menu and opens the browser's standard context menu (Inspect, Reload, etc.) |
 | **Tray Window Menu & Clock** | Click `[data-xwm-tray-menu-btn]` icon beside clock | Opens window sorting (`Tile Grid`, `Side-by-Side`, `Stacked`, `Cascade`, `Minimize All`), theme/design switcher, and `Reset Layout` |
 | **Launcher Menu Navigation** | `APPS` button -> `ArrowUp/Down`, `Home/End`, `Esc` | Navigates app entries and restores focus to `APPS` on `Escape` |

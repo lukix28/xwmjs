@@ -78,6 +78,17 @@ const ICON_WEB_DEFAULT =
 const ICON_TRAY_MENU =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa4b6' stroke-width='1.5'%3E%3Crect x='2' y='2' width='5' height='5'/%3E%3Crect x='9' y='2' width='5' height='5'/%3E%3Crect x='2' y='9' width='5' height='5'/%3E%3Crect x='9' y='9' width='5' height='5'/%3E%3C/svg%3E";
 
+const ICON_APP_DEFAULT =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa4b6' stroke-width='1.4'%3E%3Crect x='2' y='2.5' width='12' height='11' rx='1'/%3E%3Cpath d='M2 5.5h12M4.5 4h1M7 4h1'/%3E%3C/svg%3E";
+
+const VALID_BG_FITS = Object.freeze([
+  'cover',
+  'contain',
+  'tile',
+  'center',
+  'stretch',
+]);
+const VALID_BG_FIT_SET = new Set(VALID_BG_FITS);
 const RESIZE_DIRS = Object.freeze(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 const VALID_THEMES = new Set(XWM_THEMES);
 const VALID_DESIGNS = new Set(XWM_DESIGNS);
@@ -105,6 +116,158 @@ function sanitizeIconUrl(raw) {
     return trimmed;
   }
   return null;
+}
+
+/**
+ * Validate a custom CSS background color string safely (prevents CSS injection).
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function sanitizeCssColor(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  if (/[;{}\\"'\r\n]|url\s*\(|expression\s*\(/i.test(trimmed)) return null;
+  const looksValid =
+    /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed) ||
+    /^rgba?\(\s*[\d.\s%,/]+\)$/i.test(trimmed) ||
+    /^hsla?\(\s*[\d.\s%,/degturnrad]+\)$/i.test(trimmed) ||
+    /^[a-z]{3,24}$/i.test(trimmed);
+  if (!looksValid) return null;
+  if (
+    typeof globalThis.CSS?.supports === 'function' &&
+    !globalThis.CSS.supports('color', trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Validate a custom wallpaper URL or image Data URI so CSS url("...") cannot be escaped.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function sanitizeBackgroundImage(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/["'\\\r\n\x00-\x1f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('data:')) {
+    return /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml|avif|bmp|x-icon)(?:;[a-z0-9=+-]+)*(?:;base64)?,[a-zA-Z0-9+/=%,._~!*()-]+$/i.test(
+      trimmed
+    )
+      ? trimmed
+      : null;
+  }
+  if (/[()]/.test(trimmed)) return null;
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../')
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (typeof globalThis.FileReader !== 'function') {
+      reject(new Error('FileReader API unavailable in this environment.'));
+      return;
+    }
+    const reader = new globalThis.FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () =>
+      reject(reader.error || new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    if (typeof globalThis.Image !== 'function') {
+      reject(new Error('Image API unavailable.'));
+      return;
+    }
+    const img = new globalThis.Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Invalid or corrupted image file.'));
+    img.src = src;
+  });
+}
+
+/**
+ * Optimize uploaded wallpaper images so oversized camera/4K files fit safely in storage.
+ * Preserves small files, SVGs, and animated GIFs untouched.
+ * @param {File} file
+ * @returns {Promise<string>}
+ */
+async function optimizeWallpaperFile(file) {
+  if (!file || typeof file.size !== 'number') {
+    throw new TypeError('No image file selected.');
+  }
+  if (file.type && !file.type.startsWith('image/')) {
+    throw new TypeError(`Unsupported file type "${file.type}". Please choose an image.`);
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const safeDirect = sanitizeBackgroundImage(rawDataUrl);
+  if (!safeDirect) {
+    throw new TypeError('Selected file could not be validated as a safe image.');
+  }
+
+  if (
+    file.type === 'image/svg+xml' ||
+    file.type === 'image/gif' ||
+    file.size <= 350 * 1024
+  ) {
+    return safeDirect;
+  }
+
+  const doc = globalThis.document;
+  if (
+    !doc ||
+    typeof doc.createElement !== 'function' ||
+    typeof globalThis.Image !== 'function'
+  ) {
+    return safeDirect;
+  }
+
+  try {
+    const img = await loadImageElement(safeDirect);
+    const srcW = img.naturalWidth || img.width || 0;
+    const srcH = img.naturalHeight || img.height || 0;
+    if (!srcW || !srcH) return safeDirect;
+
+    const encodeScaled = (maxDim, quality) => {
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
+      const canvas = doc.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx2d = canvas.getContext?.('2d');
+      if (!ctx2d) return safeDirect;
+      ctx2d.drawImage(img, 0, 0, w, h);
+      let out = canvas.toDataURL('image/webp', quality);
+      if (!out.startsWith('data:image/webp')) {
+        out = canvas.toDataURL('image/jpeg', quality);
+      }
+      return out;
+    };
+
+    let optimized = encodeScaled(1920, 0.85);
+    if (optimized.length > 1_600_000) {
+      optimized = encodeScaled(1280, 0.78);
+    }
+    return sanitizeBackgroundImage(optimized) || safeDirect;
+  } catch {
+    return safeDirect;
+  }
 }
 
 /**
@@ -237,6 +400,23 @@ export class XWindowManager extends EventTarget {
   #contextMenuBuilder = null;
   #contextMenuEl = null;
   #contextMenuReturnFocus = null;
+  #desktopIconsEl = null;
+  #desktopIconsEnabled = true;
+  #desktopIconsVisible = true;
+  #includeSystemIcons = false;
+  #iconArrangeMode = 'column';
+  #iconCellW = 92;
+  #iconCellH = 96;
+  #pinnedIcons = new Set();
+  #hiddenIcons = new Set();
+  #iconPositions = new Map();
+  #iconElements = new Map();
+  #selectedIconAppId = null;
+  #activeIconDragCleanup = null;
+  #background = { color: null, image: null, fit: 'cover' };
+  #backgroundLockedByConfig = { color: false, image: false, fit: false };
+  #iconVisibilityLockedByConfig = false;
+  #customTeardowns = [];
   #ownsRoot = false;
   #destroyed = false;
 
@@ -623,14 +803,58 @@ export class XWindowManager extends EventTarget {
       this.#systemAppsConfig = { settings: true, appManager: true };
     }
 
+    if (config.desktopIcons === false) {
+      this.#desktopIconsEnabled = false;
+      this.#desktopIconsVisible = false;
+      this.#iconVisibilityLockedByConfig = true;
+    } else if (config.desktopIcons && typeof config.desktopIcons === 'object') {
+      const iconOpts = config.desktopIcons;
+      this.#desktopIconsEnabled = true;
+      if ('show' in iconOpts) {
+        this.#desktopIconsVisible = Boolean(iconOpts.show);
+        this.#iconVisibilityLockedByConfig = true;
+      }
+      this.#includeSystemIcons = Boolean(iconOpts.includeSystem);
+      if (iconOpts.arrange === 'row' || iconOpts.arrange === 'column') {
+        this.#iconArrangeMode = iconOpts.arrange;
+      }
+      if (Number.isFinite(iconOpts.cellWidth)) {
+        this.#iconCellW = Math.max(72, iconOpts.cellWidth);
+      }
+      if (Number.isFinite(iconOpts.cellHeight)) {
+        this.#iconCellH = Math.max(72, iconOpts.cellHeight);
+      }
+    }
+
+    if (config.desktopBackground && typeof config.desktopBackground === 'object') {
+      const bgCfg = config.desktopBackground;
+      if ('color' in bgCfg) {
+        this.#backgroundLockedByConfig.color = true;
+        this.#background.color = sanitizeCssColor(bgCfg.color);
+      }
+      if ('image' in bgCfg) {
+        this.#backgroundLockedByConfig.image = true;
+        this.#background.image = sanitizeBackgroundImage(bgCfg.image);
+      }
+      if ('fit' in bgCfg && VALID_BG_FIT_SET.has(bgCfg.fit)) {
+        this.#backgroundLockedByConfig.fit = true;
+        this.#background.fit = bgCfg.fit;
+      }
+    }
+
     this.#enhanceShellDom(config);
+    this.#setupDesktopIcons(config);
     this.#loadPersistedPrefs(config);
+    this.#loadPersistedWallpaper();
+    this.#loadPersistedIcons();
+    this.#applyDesktopBackground();
     this.#setupAnnouncer(config.announcer || null);
     this.#setupClock();
     this.#registerSystemApps();
     this.#loadPersistedWebApps();
     this.#initGlobalEvents();
     this.#syncBounds();
+    this.#renderDesktopIcons();
   }
 
   /**
@@ -661,6 +885,14 @@ export class XWindowManager extends EventTarget {
       category: appDef.category || 'System',
       icon: sanitizeIconUrl(appDef.icon),
       system: Boolean(appDef.system),
+      desktopIcon:
+        appDef.desktopIcon === false
+          ? false
+          : appDef.desktopIcon === true
+            ? true
+            : appDef.desktopIcon && typeof appDef.desktopIcon === 'object'
+              ? { ...appDef.desktopIcon }
+              : null,
       url: typeof appDef.url === 'string' ? appDef.url : null,
       defaultRect,
       minWidth: Number.isFinite(appDef.minWidth)
@@ -696,6 +928,7 @@ export class XWindowManager extends EventTarget {
 
     this.#apps.set(config.id, config);
     this.#renderStartMenu();
+    this.#renderDesktopIcons();
     this.#emit('app:register', { appId: config.id });
     return this;
   }
@@ -719,7 +952,11 @@ export class XWindowManager extends EventTarget {
     }
 
     this.#apps.delete(appId);
+    if (this.#selectedIconAppId === appId) {
+      this.#selectedIconAppId = null;
+    }
     this.#renderStartMenu();
+    this.#renderDesktopIcons();
     this.#emit('app:unregister', { appId });
     return true;
   }
@@ -2105,6 +2342,235 @@ export class XWindowManager extends EventTarget {
   }
 
   /**
+   * Auto-arrange visible desktop icons in a non-overlapping grid and persist coordinates.
+   * @param {'column' | 'row'} [strategy]
+   */
+  arrangeDesktopIcons(strategy = this.#iconArrangeMode) {
+    this.#assertAlive();
+    const resolved = strategy === 'row' ? 'row' : 'column';
+    this.#iconArrangeMode = resolved;
+    this.#syncBounds();
+
+    const visibleApps = [...this.#apps.values()].filter((app) =>
+      this.#isAppShownOnDesktop(app)
+    );
+    visibleApps.forEach((app, idx) => {
+      const pos = this.#getAutoGridPos(idx, resolved);
+      this.#iconPositions.set(app.id, pos);
+    });
+
+    this.#renderDesktopIcons();
+    this.#saveIcons();
+    this.#emit('icons:change', {
+      action: 'arrange',
+      strategy: resolved,
+      icons: this.getDesktopIcons(),
+    });
+    this.#announce('Desktop icons arranged');
+  }
+
+  /**
+   * Show or hide the interactive desktop icons layer.
+   * @param {boolean} visible
+   */
+  setDesktopIconsVisible(visible) {
+    this.#assertAlive();
+    if (!this.#desktopIconsEnabled) return;
+    const next = Boolean(visible);
+    if (this.#desktopIconsVisible === next) return;
+    this.#desktopIconsVisible = next;
+    this.#renderDesktopIcons();
+    this.#savePrefs();
+    this.#emit('icons:change', {
+      action: 'visibility',
+      visible: this.getDesktopIconsVisible(),
+      icons: this.getDesktopIcons(),
+    });
+  }
+
+  /**
+   * Read whether desktop icons are enabled and visible.
+   * @returns {boolean}
+   */
+  getDesktopIconsVisible() {
+    return Boolean(this.#desktopIconsEnabled && this.#desktopIconsVisible);
+  }
+
+  /**
+   * Explicitly pin or hide an application shortcut on the desktop canvas.
+   * @param {string} appId
+   * @param {boolean} pinned
+   */
+  setDesktopIconPinned(appId, pinned) {
+    this.#assertAlive();
+    if (!this.#apps.has(appId)) {
+      throw new Error(`Unknown XWM app: ${appId}`);
+    }
+    if (pinned) {
+      this.#hiddenIcons.delete(appId);
+      this.#pinnedIcons.add(appId);
+    } else {
+      this.#pinnedIcons.delete(appId);
+      this.#hiddenIcons.add(appId);
+      if (this.#selectedIconAppId === appId) {
+        this.#selectedIconAppId = null;
+      }
+    }
+    this.#renderDesktopIcons();
+    this.#saveIcons();
+    this.#emit('icons:change', {
+      action: pinned ? 'pin' : 'unpin',
+      appId,
+      icons: this.getDesktopIcons(),
+    });
+  }
+
+  /**
+   * Check whether a registered app is currently shown on the desktop.
+   * @param {string} appId
+   * @returns {boolean}
+   */
+  isDesktopIconPinned(appId) {
+    const app = this.#apps.get(appId);
+    return app ? this.#isAppShownOnDesktop(app) : false;
+  }
+
+  /**
+   * Programmatically move a desktop icon within workspace bounds and persist its coordinates.
+   * @param {string} appId
+   * @param {{ x: number, y: number }} position
+   */
+  setDesktopIconPosition(appId, position = {}) {
+    this.#assertAlive();
+    if (!this.#apps.has(appId)) {
+      throw new Error(`Unknown XWM app: ${appId}`);
+    }
+    const current = this.#iconPositions.get(appId) ?? { x: 16, y: 16 };
+    const next = this.#clampIconPos(
+      Number.isFinite(position.x) ? position.x : current.x,
+      Number.isFinite(position.y) ? position.y : current.y
+    );
+    this.#iconPositions.set(appId, next);
+    const btn = this.#iconElements.get(appId);
+    if (btn) {
+      btn.style.setProperty('--xwm-icon-x', `${next.x}px`);
+      btn.style.setProperty('--xwm-icon-y', `${next.y}px`);
+    }
+    this.#saveIcons();
+    this.#emit('icons:change', {
+      action: 'move',
+      appId,
+      position: next,
+      icons: this.getDesktopIcons(),
+    });
+  }
+
+  /**
+   * Return current desktop icon metadata and workspace coordinates.
+   * @returns {Array<{ appId: string, label: string, x: number, y: number, icon: string, visible: boolean, pinned: boolean }>}
+   */
+  getDesktopIcons() {
+    const out = [];
+    for (const app of this.#apps.values()) {
+      const visible =
+        this.getDesktopIconsVisible() && this.#isAppShownOnDesktop(app);
+      const shown = this.#isAppShownOnDesktop(app);
+      if (!shown) continue;
+      const pos = this.#iconPositions.get(app.id) ?? { x: 16, y: 16 };
+      const label =
+        typeof app.desktopIcon === 'object' &&
+        typeof app.desktopIcon?.label === 'string' &&
+        app.desktopIcon.label.trim()
+          ? app.desktopIcon.label.trim()
+          : app.title;
+      out.push({
+        appId: app.id,
+        label,
+        x: pos.x,
+        y: pos.y,
+        icon: app.icon || ICON_APP_DEFAULT,
+        visible,
+        pinned: shown,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Set custom desktop background color, image URL/Data URI, and/or wallpaper fit mode.
+   * Values omitted remain unchanged; passing null or empty string clears that field.
+   * @param {{ color?: string | null, image?: string | null, fit?: 'cover'|'contain'|'tile'|'center'|'stretch' }} [options]
+   */
+  setDesktopBackground(options = {}) {
+    this.#assertAlive();
+    if (!options || typeof options !== 'object') {
+      throw new TypeError('setDesktopBackground expects an options object.');
+    }
+
+    if ('color' in options) {
+      if (options.color === null || options.color === '') {
+        this.#background.color = null;
+      } else {
+        const cleanColor = sanitizeCssColor(options.color);
+        if (!cleanColor) {
+          throw new TypeError(
+            `Invalid or unsafe background color: "${String(options.color)}".`
+          );
+        }
+        this.#background.color = cleanColor;
+      }
+    }
+
+    if ('image' in options) {
+      if (options.image === null || options.image === '') {
+        this.#background.image = null;
+      } else {
+        const cleanImg = sanitizeBackgroundImage(options.image);
+        if (!cleanImg) {
+          throw new TypeError(
+            'Invalid or unsafe background image URL / Data URI.'
+          );
+        }
+        this.#background.image = cleanImg;
+      }
+    }
+
+    if ('fit' in options) {
+      if (!VALID_BG_FIT_SET.has(options.fit)) {
+        throw new TypeError(
+          `Invalid background fit "${String(options.fit)}". Expected one of: ${VALID_BG_FITS.join(', ')}.`
+        );
+      }
+      this.#background.fit = options.fit;
+    }
+
+    this.#applyDesktopBackground();
+    this.#savePrefs();
+    const saveResult = this.#saveWallpaper();
+    this.#emit('background:change', this.getDesktopBackground());
+    return saveResult;
+  }
+
+  /**
+   * Clear custom background color & uploaded wallpaper, restoring the active Design default.
+   */
+  resetDesktopBackground() {
+    return this.setDesktopBackground({ color: null, image: null, fit: 'cover' });
+  }
+
+  /**
+   * Read the active custom desktop background state.
+   * @returns {{ color: string | null, image: string | null, fit: 'cover'|'contain'|'tile'|'center'|'stretch' }}
+   */
+  getDesktopBackground() {
+    return {
+      color: this.#background.color,
+      image: this.#background.image,
+      fit: this.#background.fit,
+    };
+  }
+
+  /**
    * Return a JSON-serializable snapshot of desktop state for inspection and AI agents.
    * @returns {object}
    */
@@ -2117,6 +2583,9 @@ export class XWindowManager extends EventTarget {
       design: this.getDesign(),
       panelPosition: this.getPanelPosition(),
       proxyUrl: this.#proxyUrl,
+      desktopBackground: this.getDesktopBackground(),
+      desktopIconsVisible: this.getDesktopIconsVisible(),
+      desktopIcons: this.getDesktopIcons(),
       bounds: { ...this.#getBounds() },
       focusedId: this.#focusedId,
       apps: this.getApps(),
@@ -2140,26 +2609,30 @@ export class XWindowManager extends EventTarget {
   }
 
   /**
-   * Open the custom desktop or window context menu at viewport coordinates (clientX, clientY).
-   * @param {{ x: number, y: number, kind?: 'desktop'|'window'|'panel', winId?: string | null, items?: Array<object> }} options
+   * Open the custom desktop, window, panel, or desktop-icon context menu at viewport coordinates.
+   * @param {{ x: number, y: number, kind?: 'desktop'|'window'|'panel'|'icon', winId?: string | null, appId?: string | null, items?: Array<object> }} options
    * @returns {HTMLElement | null}
    */
   openContextMenu(options = {}) {
     this.#assertAlive();
     const kind = options.kind || 'desktop';
     const winId = options.winId ?? null;
+    const appId = options.appId ?? null;
     const win = winId ? this.#windows.get(winId) ?? null : null;
 
     let items = Array.isArray(options.items)
       ? options.items
-      : win
-        ? this.#buildWindowMenuItems(win)
-        : this.#buildDesktopMenuItems();
+      : kind === 'icon' && appId
+        ? this.#buildIconMenuItems(appId)
+        : win
+          ? this.#buildWindowMenuItems(win)
+          : this.#buildDesktopMenuItems();
 
     if (!options.items && typeof this.#contextMenuBuilder === 'function') {
       const custom = this.#contextMenuBuilder({
         kind,
         winId,
+        appId,
         defaultItems: items,
         wm: this,
       });
@@ -2188,14 +2661,19 @@ export class XWindowManager extends EventTarget {
       'aria-label',
       kind === 'window'
         ? `Window actions for ${win?.state.title || 'window'}`
-        : kind === 'panel'
-          ? 'Taskbar actions'
-          : 'Desktop actions'
+        : kind === 'icon'
+          ? `App actions for ${this.#apps.get(appId)?.title || 'application'}`
+          : kind === 'panel'
+            ? 'Taskbar actions'
+            : 'Desktop actions'
     );
     menu.dataset.xwmContextMenu = '';
     menu.dataset.xwmContextKind = kind;
     if (winId) {
       menu.dataset.xwmContextWin = winId;
+    }
+    if (appId) {
+      menu.dataset.xwmContextApp = appId;
     }
 
     this.#populateMenuList(menu, items, () => this.closeContextMenu(false));
@@ -2239,7 +2717,7 @@ export class XWindowManager extends EventTarget {
     );
     firstItem?.focus();
 
-    this.#emit('contextmenu:open', { kind, winId, x: left, y: top });
+    this.#emit('contextmenu:open', { kind, winId, appId, x: left, y: top });
     return menu;
   }
 
@@ -2269,6 +2747,7 @@ export class XWindowManager extends EventTarget {
     return {
       root: this.#root,
       workspace: this.#workspace,
+      desktopIcons: this.#desktopIconsEl,
       panel: this.#panel,
       taskbar: this.#taskbar,
       startBtn: this.#startBtn,
@@ -2321,6 +2800,8 @@ export class XWindowManager extends EventTarget {
     this.#closeDockMenu();
     this.#setTrayMenuOpen(false);
     this.closeContextMenu(false);
+    this.#activeIconDragCleanup?.();
+    this.#activeIconDragCleanup = null;
 
     if (this.#clockTimer !== null) {
       clearInterval(this.#clockTimer);
@@ -2352,6 +2833,14 @@ export class XWindowManager extends EventTarget {
       unbind();
     }
     this.#trayTeardowns = [];
+    for (const fn of this.#customTeardowns) {
+      fn();
+    }
+    this.#customTeardowns = [];
+    this.#iconElements.clear();
+    this.#iconPositions.clear();
+    this.#pinnedIcons.clear();
+    this.#hiddenIcons.clear();
     this.#bindings.clear();
     this.#telemetryCache.clear();
     this.#webApps.clear();
@@ -3492,6 +3981,22 @@ export class XWindowManager extends EventTarget {
             ? prefs.proxyUrl.trim().replace(/\/+$/, '')
             : null;
       }
+      if (!this.#backgroundLockedByConfig.color && 'backgroundColor' in prefs) {
+        this.#background.color = sanitizeCssColor(prefs.backgroundColor);
+      }
+      if (
+        !this.#backgroundLockedByConfig.fit &&
+        VALID_BG_FIT_SET.has(prefs.backgroundFit)
+      ) {
+        this.#background.fit = prefs.backgroundFit;
+      }
+      if (
+        !this.#iconVisibilityLockedByConfig &&
+        typeof prefs.showDesktopIcons === 'boolean' &&
+        this.#desktopIconsEnabled
+      ) {
+        this.#desktopIconsVisible = prefs.showDesktopIcons;
+      }
     } catch {
       // Ignore malformed persisted preferences
     }
@@ -3507,11 +4012,668 @@ export class XWindowManager extends EventTarget {
           design: this.getDesign(),
           panelPosition: this.getPanelPosition(),
           proxyUrl: this.#proxyUrl,
+          backgroundColor: this.#background.color,
+          backgroundFit: this.#background.fit,
+          showDesktopIcons: this.#desktopIconsVisible,
         })
       );
     } catch {
       // Ignore storage quota errors
     }
+  }
+
+  #loadPersistedWallpaper() {
+    if (!this.#storage || this.#backgroundLockedByConfig.image) return;
+    try {
+      const raw = this.#storage.getItem(`${this.#storageKey}:wallpaper`);
+      if (!raw) return;
+      const safe = sanitizeBackgroundImage(raw);
+      if (safe) {
+        this.#background.image = safe;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+
+  #saveWallpaper() {
+    if (!this.#storage || this.#destroyed) {
+      return { ok: true };
+    }
+    const key = `${this.#storageKey}:wallpaper`;
+    try {
+      if (!this.#background.image) {
+        this.#storage.removeItem(key);
+      } else {
+        this.#storage.setItem(key, this.#background.image);
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err?.message ||
+          'Wallpaper image exceeds browser localStorage quota.',
+      };
+    }
+  }
+
+  #loadPersistedIcons() {
+    if (!this.#storage) return;
+    try {
+      const raw = this.#storage.getItem(`${this.#storageKey}:icons`);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.pinned)) {
+        for (const id of data.pinned) {
+          if (typeof id === 'string' && id) this.#pinnedIcons.add(id);
+        }
+      }
+      if (Array.isArray(data.hidden)) {
+        for (const id of data.hidden) {
+          if (typeof id === 'string' && id && !this.#pinnedIcons.has(id)) {
+            this.#hiddenIcons.add(id);
+          }
+        }
+      }
+      if (data.positions && typeof data.positions === 'object') {
+        for (const [id, pos] of Object.entries(data.positions)) {
+          if (
+            pos &&
+            Number.isFinite(pos.x) &&
+            Number.isFinite(pos.y)
+          ) {
+            this.#iconPositions.set(id, {
+              x: Math.round(pos.x),
+              y: Math.round(pos.y),
+            });
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed stored icon positions
+    }
+  }
+
+  #saveIcons() {
+    if (!this.#storage || this.#destroyed) return;
+    try {
+      this.#storage.setItem(
+        `${this.#storageKey}:icons`,
+        JSON.stringify({
+          pinned: [...this.#pinnedIcons],
+          hidden: [...this.#hiddenIcons],
+          positions: Object.fromEntries(this.#iconPositions.entries()),
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  #applyDesktopBackground() {
+    if (!this.#root) return;
+    if (this.#background.color) {
+      this.#root.dataset.xwmHasBgColor = '';
+      this.#root.style.setProperty(
+        '--xwm-custom-bg-color',
+        this.#background.color
+      );
+    } else {
+      delete this.#root.dataset.xwmHasBgColor;
+      this.#root.style.removeProperty('--xwm-custom-bg-color');
+    }
+
+    if (this.#background.image) {
+      const fitMap = {
+        cover: { size: 'cover', repeat: 'no-repeat', pos: 'center center' },
+        contain: { size: 'contain', repeat: 'no-repeat', pos: 'center center' },
+        tile: { size: 'auto', repeat: 'repeat', pos: 'left top' },
+        center: { size: 'auto', repeat: 'no-repeat', pos: 'center center' },
+        stretch: { size: '100% 100%', repeat: 'no-repeat', pos: 'center center' },
+      };
+      const cfg = fitMap[this.#background.fit] || fitMap.cover;
+      this.#root.dataset.xwmHasBgImage = '';
+      this.#root.style.setProperty(
+        '--xwm-custom-bg-image',
+        `url("${this.#background.image}")`
+      );
+      this.#root.style.setProperty('--xwm-custom-bg-size', cfg.size);
+      this.#root.style.setProperty('--xwm-custom-bg-repeat', cfg.repeat);
+      this.#root.style.setProperty('--xwm-custom-bg-pos', cfg.pos);
+    } else {
+      delete this.#root.dataset.xwmHasBgImage;
+      this.#root.style.removeProperty('--xwm-custom-bg-image');
+      this.#root.style.removeProperty('--xwm-custom-bg-size');
+      this.#root.style.removeProperty('--xwm-custom-bg-repeat');
+      this.#root.style.removeProperty('--xwm-custom-bg-pos');
+    }
+  }
+
+  #setupDesktopIcons(config) {
+    const doc = this.#workspace.ownerDocument || globalThis.document;
+    const provided =
+      config.desktopIconsEl ||
+      this.#workspace.querySelector('[data-xwm-desktop-icons]') ||
+      null;
+
+    if (provided) {
+      this.#desktopIconsEl = provided;
+    } else if (this.#desktopIconsEnabled && doc) {
+      const layer = doc.createElement('div');
+      if (typeof this.#workspace.insertBefore === 'function') {
+        this.#workspace.insertBefore(layer, this.#workspace.firstChild);
+      } else {
+        this.#workspace.appendChild(layer);
+      }
+      this.#desktopIconsEl = layer;
+    }
+
+    if (this.#desktopIconsEl) {
+      this.#desktopIconsEl.classList.add('xwm-desktop-icons');
+      this.#desktopIconsEl.dataset.xwmDesktopIcons = '';
+      this.#desktopIconsEl.setAttribute('role', 'listbox');
+      this.#desktopIconsEl.setAttribute('aria-label', 'Desktop icons');
+
+      const onKeydown = (e) => this.#handleDesktopIconsKeydown(e);
+      this.#desktopIconsEl.addEventListener('keydown', onKeydown);
+      this.#customTeardowns.push(() =>
+        this.#desktopIconsEl?.removeEventListener('keydown', onKeydown)
+      );
+    }
+
+    const onWorkspacePointerDown = (e) => {
+      const rawTarget = e.target;
+      const target =
+        rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+      if (!target) return;
+      if (
+        !target.closest?.('[data-xwm-desktop-icon]') &&
+        !target.closest?.('[data-xwm-window]') &&
+        this.#selectedIconAppId !== null
+      ) {
+        this.#selectDesktopIcon(null, false);
+      }
+    };
+    this.#workspace.addEventListener('pointerdown', onWorkspacePointerDown);
+    this.#customTeardowns.push(() =>
+      this.#workspace?.removeEventListener('pointerdown', onWorkspacePointerDown)
+    );
+  }
+
+  #isAppShownOnDesktop(app) {
+    if (!app) return false;
+    if (this.#hiddenIcons.has(app.id)) return false;
+    if (this.#pinnedIcons.has(app.id)) return true;
+    if (
+      app.desktopIcon === false ||
+      (typeof app.desktopIcon === 'object' && app.desktopIcon?.show === false)
+    ) {
+      return false;
+    }
+    if (
+      app.desktopIcon === true ||
+      (typeof app.desktopIcon === 'object' && app.desktopIcon?.show === true)
+    ) {
+      return true;
+    }
+    return this.#includeSystemIcons ? true : !app.system;
+  }
+
+  #clampIconPos(x, y) {
+    const bounds = this.#getBounds();
+    const maxX = Math.max(4, bounds.width - 88);
+    const maxY = Math.max(4, bounds.height - 88);
+    const roundedX = Math.round((Number.isFinite(x) ? x : 16) / 4) * 4;
+    const roundedY = Math.round((Number.isFinite(y) ? y : 16) / 4) * 4;
+    return {
+      x: Math.round(clamp(roundedX, 4, maxX)),
+      y: Math.round(clamp(roundedY, 4, maxY)),
+    };
+  }
+
+  #getAutoGridPos(slotIndex, strategy = this.#iconArrangeMode) {
+    const bounds = this.#getBounds();
+    let rawX;
+    let rawY;
+    if (strategy === 'row') {
+      const cols = Math.max(1, Math.floor((bounds.width - 24) / this.#iconCellW));
+      const row = Math.floor(slotIndex / cols);
+      const col = slotIndex % cols;
+      rawX = 16 + col * this.#iconCellW;
+      rawY = 16 + row * this.#iconCellH;
+    } else {
+      const rows = Math.max(1, Math.floor((bounds.height - 24) / this.#iconCellH));
+      const col = Math.floor(slotIndex / rows);
+      const row = slotIndex % rows;
+      rawX = 16 + col * this.#iconCellW;
+      rawY = 16 + row * this.#iconCellH;
+    }
+    return this.#clampIconPos(rawX, rawY);
+  }
+
+  #syncIconSelectionDom() {
+    const buttons = [...this.#iconElements.entries()];
+    const hasSelected =
+      this.#selectedIconAppId !== null &&
+      this.#iconElements.has(this.#selectedIconAppId);
+    let assignedTabStop = false;
+
+    for (const [id, btn] of buttons) {
+      const selected = hasSelected && id === this.#selectedIconAppId;
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-selected', String(selected));
+      const isTabStop = selected || (!hasSelected && !assignedTabStop);
+      if (isTabStop) assignedTabStop = true;
+      btn.setAttribute('tabindex', isTabStop ? '0' : '-1');
+    }
+  }
+
+  #selectDesktopIcon(appId, moveFocus = false) {
+    this.#selectedIconAppId = appId ?? null;
+    this.#syncIconSelectionDom();
+    if (moveFocus && appId) {
+      this.#iconElements.get(appId)?.focus();
+    }
+  }
+
+  #attachIconInteractions(btn, app, pos) {
+    let lastDragAt = 0;
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.#destroyed) return;
+      this.#selectDesktopIcon(app.id, false);
+      btn.focus();
+
+      this.#activeIconDragCleanup?.();
+
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      const currentPos = this.#iconPositions.get(app.id) ?? pos;
+      const originX = currentPos.x;
+      const originY = currentPos.y;
+      const pointerType = e.pointerType || 'mouse';
+      let latestX = startClientX;
+      let latestY = startClientY;
+      let moved = false;
+      let dirty = false;
+      let rafId = 0;
+      let finished = false;
+      let curX = originX;
+      let curY = originY;
+
+      btn.setPointerCapture?.(e.pointerId);
+
+      const commitMove = () => {
+        rafId = 0;
+        if (!dirty || finished) return;
+        dirty = false;
+        const dx = latestX - startClientX;
+        const dy = latestY - startClientY;
+        if (!moved && Math.hypot(dx, dy) < 5) return;
+
+        if (!moved) {
+          moved = true;
+          btn.classList.add('is-dragging');
+        }
+        const next = this.#clampIconPos(originX + dx, originY + dy);
+        curX = next.x;
+        curY = next.y;
+        btn.style.setProperty('--xwm-icon-x', `${curX}px`);
+        btn.style.setProperty('--xwm-icon-y', `${curY}px`);
+      };
+
+      const cleanup = (evType = '') => {
+        if (finished) return;
+        finished = true;
+        if (this.#activeIconDragCleanup === cleanup) {
+          this.#activeIconDragCleanup = null;
+        }
+        btn.removeEventListener('pointermove', onMove);
+        btn.removeEventListener('pointerup', onUp);
+        btn.removeEventListener('pointercancel', onCancel);
+        btn.removeEventListener('lostpointercapture', onLost);
+
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        commitMove();
+        btn.classList.remove('is-dragging');
+
+        if (moved) {
+          lastDragAt = Date.now();
+          this.#iconPositions.set(app.id, { x: curX, y: curY });
+          this.#saveIcons();
+          this.#emit('icons:change', {
+            action: 'move',
+            appId: app.id,
+            position: { x: curX, y: curY },
+            icons: this.getDesktopIcons(),
+          });
+        } else if (evType === 'pointerup' && pointerType === 'touch') {
+          this.open(app.id);
+        }
+      };
+
+      const onMove = (ev) => {
+        if (
+          ev.buttons === 0 ||
+          (btn.hasPointerCapture && !btn.hasPointerCapture(ev.pointerId))
+        ) {
+          cleanup();
+          return;
+        }
+        latestX = ev.clientX;
+        latestY = ev.clientY;
+        dirty = true;
+        if (!rafId) {
+          rafId = requestAnimationFrame(commitMove);
+        }
+      };
+
+      const onUp = (ev) => {
+        if (btn.hasPointerCapture?.(ev.pointerId)) {
+          btn.releasePointerCapture(ev.pointerId);
+        }
+        cleanup('pointerup');
+      };
+
+      const onCancel = (ev) => {
+        if (btn.hasPointerCapture?.(ev.pointerId)) {
+          btn.releasePointerCapture(ev.pointerId);
+        }
+        cleanup('pointercancel');
+      };
+
+      const onLost = () => cleanup('lostpointercapture');
+      this.#activeIconDragCleanup = () => cleanup();
+
+      btn.addEventListener('pointermove', onMove);
+      btn.addEventListener('pointerup', onUp);
+      btn.addEventListener('pointercancel', onCancel);
+      btn.addEventListener('lostpointercapture', onLost);
+    });
+
+    btn.addEventListener('dblclick', () => {
+      if (Date.now() - lastDragAt < 250) return;
+      this.open(app.id);
+    });
+  }
+
+  #renderDesktopIcons() {
+    if (!this.#desktopIconsEl) return;
+    this.#desktopIconsEl.hidden =
+      !this.#desktopIconsEnabled || !this.#desktopIconsVisible;
+
+    if (!this.#desktopIconsEnabled) {
+      this.#iconElements.clear();
+      this.#desktopIconsEl.replaceChildren();
+      return;
+    }
+
+    const doc = this.#desktopIconsEl.ownerDocument || globalThis.document;
+    const frag = doc.createDocumentFragment();
+    const visibleApps = [...this.#apps.values()].filter((app) =>
+      this.#isAppShownOnDesktop(app)
+    );
+    const occupied = [];
+    const newElements = new Map();
+
+    // First lock in any explicit or persisted icon positions
+    for (const app of visibleApps) {
+      let pos = this.#iconPositions.get(app.id) || null;
+      if (
+        !pos &&
+        typeof app.desktopIcon === 'object' &&
+        app.desktopIcon !== null &&
+        Number.isFinite(app.desktopIcon.x) &&
+        Number.isFinite(app.desktopIcon.y)
+      ) {
+        pos = this.#clampIconPos(app.desktopIcon.x, app.desktopIcon.y);
+        this.#iconPositions.set(app.id, pos);
+      } else if (pos) {
+        pos = this.#clampIconPos(pos.x, pos.y);
+        this.#iconPositions.set(app.id, pos);
+      }
+      if (pos) {
+        occupied.push(pos);
+      }
+    }
+
+    let autoSlot = 0;
+    for (const app of visibleApps) {
+      let pos = this.#iconPositions.get(app.id) || null;
+      if (!pos) {
+        let candidate;
+        for (let guard = 0; guard < 256; guard++) {
+          candidate = this.#getAutoGridPos(autoSlot++);
+          const collides = occupied.some(
+            (o) =>
+              Math.abs(o.x - candidate.x) < 48 &&
+              Math.abs(o.y - candidate.y) < 48
+          );
+          if (!collides) break;
+        }
+        pos = candidate || this.#getAutoGridPos(0);
+        this.#iconPositions.set(app.id, pos);
+        occupied.push(pos);
+      }
+
+      const labelText =
+        typeof app.desktopIcon === 'object' &&
+        typeof app.desktopIcon?.label === 'string' &&
+        app.desktopIcon.label.trim()
+          ? app.desktopIcon.label.trim()
+          : app.title;
+
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xwm-desktop-icon';
+      btn.setAttribute('role', 'option');
+      btn.dataset.xwmDesktopIcon = app.id;
+      btn.title = labelText;
+      btn.style.setProperty('--xwm-icon-x', `${pos.x}px`);
+      btn.style.setProperty('--xwm-icon-y', `${pos.y}px`);
+
+      const img = doc.createElement('img');
+      img.className = 'xwm-desktop-icon-img';
+      img.setAttribute('alt', '');
+      img.setAttribute('width', '32');
+      img.setAttribute('height', '32');
+      img.setAttribute('loading', 'lazy');
+      img.setAttribute('draggable', 'false');
+      img.setAttribute('src', app.icon || ICON_APP_DEFAULT);
+      img.addEventListener('error', () => {
+        if (img.getAttribute('src') !== ICON_APP_DEFAULT) {
+          img.setAttribute('src', ICON_APP_DEFAULT);
+        }
+      });
+
+      const labelEl = doc.createElement('span');
+      labelEl.className = 'xwm-desktop-icon-label';
+      labelEl.textContent = labelText;
+
+      btn.append(img, labelEl);
+      this.#attachIconInteractions(btn, app, pos);
+      newElements.set(app.id, btn);
+      frag.appendChild(btn);
+    }
+
+    this.#iconElements = newElements;
+    this.#desktopIconsEl.replaceChildren(frag);
+    this.#syncIconSelectionDom();
+  }
+
+  #getIconRect(btn) {
+    const rect = btn.getBoundingClientRect?.();
+    if (rect && (rect.width > 0 || rect.height > 0)) {
+      return rect;
+    }
+    const pos = this.#iconPositions.get(btn.dataset.xwmDesktopIcon) ?? {
+      x: 16,
+      y: 16,
+    };
+    return {
+      left: pos.x,
+      top: pos.y,
+      right: pos.x + 84,
+      bottom: pos.y + 84,
+      width: 84,
+      height: 84,
+    };
+  }
+
+  #handleDesktopIconsKeydown(e) {
+    const rawTarget =
+      typeof e.composedPath === 'function' ? e.composedPath()[0] : e.target;
+    const current =
+      rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+    if (!current || !this.#desktopIconsEl?.contains(current)) return;
+    const appId = current.dataset?.xwmDesktopIcon;
+    if (!appId || !this.#iconElements.has(appId)) return;
+
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      this.open(appId);
+      return;
+    }
+
+    const visibleBtns = [...this.#iconElements.values()].filter((btn) =>
+      typeof btn.checkVisibility === 'function'
+        ? btn.checkVisibility()
+        : !btn.hidden
+    );
+    if (visibleBtns.length === 0) return;
+
+    if (e.key === 'Home') {
+      e.preventDefault();
+      this.#selectDesktopIcon(visibleBtns[0].dataset.xwmDesktopIcon, true);
+      visibleBtns[0].scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      const last = visibleBtns[visibleBtns.length - 1];
+      this.#selectDesktopIcon(last.dataset.xwmDesktopIcon, true);
+      last.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+
+    if (
+      e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      (e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown')
+    ) {
+      e.preventDefault();
+      const step = e.shiftKey ? this.#keyboardStep * 3 : this.#keyboardStep;
+      const curPos = this.#iconPositions.get(appId) ?? { x: 16, y: 16 };
+      let nx = curPos.x;
+      let ny = curPos.y;
+      let dir = '';
+      if (e.key === 'ArrowLeft') {
+        nx -= step;
+        dir = 'left';
+      } else if (e.key === 'ArrowRight') {
+        nx += step;
+        dir = 'right';
+      } else if (e.key === 'ArrowUp') {
+        ny -= step;
+        dir = 'up';
+      } else if (e.key === 'ArrowDown') {
+        ny += step;
+        dir = 'down';
+      }
+      this.setDesktopIconPosition(appId, { x: nx, y: ny });
+      const title = this.#apps.get(appId)?.title || appId;
+      this.#announce(`${title} icon moved ${dir}`);
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) {
+      return;
+    }
+
+    if (
+      e.key !== 'ArrowLeft' &&
+      e.key !== 'ArrowRight' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowDown'
+    ) {
+      return;
+    }
+
+    const curRect = this.#getIconRect(current);
+    const curCx = (curRect.left + curRect.right) / 2;
+    const curCy = (curRect.top + curRect.bottom) / 2;
+    const tolerance = 2;
+
+    let bestAligned = null;
+    let bestAlignedScore = Infinity;
+    let bestAlignedPerp = Infinity;
+    let bestFallback = null;
+    let bestFallbackScore = Infinity;
+
+    for (const cand of visibleBtns) {
+      if (cand === current) continue;
+      const r = this.#getIconRect(cand);
+      const rCx = (r.left + r.right) / 2;
+      const rCy = (r.top + r.bottom) / 2;
+
+      let gap;
+      let overlapsPerp;
+      let perpOffset;
+
+      if (e.key === 'ArrowRight') {
+        if (r.left < curRect.right - tolerance) continue;
+        gap = Math.max(0, r.left - curRect.right);
+        overlapsPerp = r.bottom > curRect.top && r.top < curRect.bottom;
+        perpOffset = Math.abs(rCy - curCy);
+      } else if (e.key === 'ArrowLeft') {
+        if (r.right > curRect.left + tolerance) continue;
+        gap = Math.max(0, curRect.left - r.right);
+        overlapsPerp = r.bottom > curRect.top && r.top < curRect.bottom;
+        perpOffset = Math.abs(rCy - curCy);
+      } else if (e.key === 'ArrowDown') {
+        if (r.top < curRect.bottom - tolerance) continue;
+        gap = Math.max(0, r.top - curRect.bottom);
+        overlapsPerp = r.right > curRect.left && r.left < curRect.right;
+        perpOffset = Math.abs(rCx - curCx);
+      } else {
+        if (r.bottom > curRect.top + tolerance) continue;
+        gap = Math.max(0, curRect.top - r.bottom);
+        overlapsPerp = r.right > curRect.left && r.left < curRect.right;
+        perpOffset = Math.abs(rCx - curCx);
+      }
+
+      if (overlapsPerp) {
+        if (
+          gap < bestAlignedScore ||
+          (gap === bestAlignedScore && perpOffset < bestAlignedPerp)
+        ) {
+          bestAlignedScore = gap;
+          bestAlignedPerp = perpOffset;
+          bestAligned = cand;
+        }
+      } else {
+        const score = gap + 2 * perpOffset;
+        if (score < bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallback = cand;
+        }
+      }
+    }
+
+    const nextCandidate = bestAligned || bestFallback;
+    if (!nextCandidate) return;
+
+    e.preventDefault();
+    this.#selectDesktopIcon(nextCandidate.dataset.xwmDesktopIcon, true);
+    nextCandidate.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   #loadPersistedWebApps() {
@@ -3555,7 +4717,7 @@ export class XWindowManager extends EventTarget {
         icon: ICON_SETTINGS,
         system: true,
         singleton: true,
-        defaultRect: { x: 80, y: 48, w: 600, h: 480 },
+        defaultRect: { x: 80, y: 40, w: 620, h: 560 },
         onMount: (body, ctx) => this.#mountSettingsApp(body, ctx),
       });
     }
@@ -3648,7 +4810,159 @@ export class XWindowManager extends EventTarget {
     }
     themeSec.appendChild(themeRow);
 
-    // 3. Taskbar Position & Workspace Actions
+    // 3. Desktop Background & Icons
+    const bgSec = makeSection('Desktop Background & Icons');
+
+    const colorRow = doc.createElement('div');
+    colorRow.className = 'xwm-sys-bg-row';
+
+    const colorInput = doc.createElement('input');
+    colorInput.type = 'color';
+    colorInput.className = 'xwm-sys-color-input';
+    colorInput.dataset.xwmBgColorInput = '';
+    colorInput.setAttribute('aria-label', 'Custom desktop background color');
+    colorInput.value = '#0b0d12';
+
+    const colorHexLabel = doc.createElement('span');
+    colorHexLabel.className = 'xwm-sys-status';
+    colorHexLabel.dataset.xwmBgColorLabel = '';
+
+    const applyColorBtn = doc.createElement('button');
+    applyColorBtn.type = 'button';
+    applyColorBtn.className = 'xwm-sys-btn';
+    applyColorBtn.dataset.xwmBgColorApply = '';
+    applyColorBtn.textContent = 'APPLY COLOR';
+
+    const clearColorBtn = doc.createElement('button');
+    clearColorBtn.type = 'button';
+    clearColorBtn.className = 'xwm-sys-btn';
+    clearColorBtn.dataset.xwmBgColorClear = '';
+    clearColorBtn.textContent = 'CLEAR COLOR';
+
+    colorInput.addEventListener('input', () => {
+      colorHexLabel.textContent = colorInput.value;
+      this.setDesktopBackground({ color: colorInput.value });
+    });
+    colorInput.addEventListener('change', () => {
+      colorHexLabel.textContent = colorInput.value;
+      this.setDesktopBackground({ color: colorInput.value });
+    });
+    applyColorBtn.addEventListener('click', () => {
+      this.setDesktopBackground({ color: colorInput.value });
+    });
+    clearColorBtn.addEventListener('click', () => {
+      this.setDesktopBackground({ color: null });
+    });
+
+    colorRow.append(colorInput, colorHexLabel, applyColorBtn, clearColorBtn);
+
+    const imgRow = doc.createElement('div');
+    imgRow.className = 'xwm-sys-bg-row';
+
+    const fileInput = doc.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.className = 'xwm-sys-file-input';
+    fileInput.dataset.xwmBgFileInput = '';
+    fileInput.setAttribute('aria-label', 'Upload custom desktop background image');
+
+    const fitSelect = doc.createElement('select');
+    fitSelect.className = 'xwm-sys-select';
+    fitSelect.dataset.xwmBgFit = '';
+    fitSelect.setAttribute('aria-label', 'Background image fit');
+    const fitLabels = {
+      cover: 'Fill (Cover)',
+      contain: 'Fit (Contain)',
+      tile: 'Tile',
+      center: 'Center',
+      stretch: 'Stretch',
+    };
+    for (const fit of VALID_BG_FITS) {
+      const opt = doc.createElement('option');
+      opt.value = fit;
+      opt.textContent = fitLabels[fit];
+      fitSelect.appendChild(opt);
+    }
+
+    const clearImgBtn = doc.createElement('button');
+    clearImgBtn.type = 'button';
+    clearImgBtn.className = 'xwm-sys-btn';
+    clearImgBtn.dataset.xwmBgImageClear = '';
+    clearImgBtn.textContent = 'CLEAR IMAGE';
+
+    const resetBgBtn = doc.createElement('button');
+    resetBgBtn.type = 'button';
+    resetBgBtn.className = 'xwm-sys-btn xwm-sys-btn-danger';
+    resetBgBtn.dataset.xwmBgReset = '';
+    resetBgBtn.textContent = 'RESET WALLPAPER';
+
+    const bgPreview = doc.createElement('div');
+    bgPreview.className = 'xwm-sys-bg-preview';
+    bgPreview.dataset.xwmBgPreview = '';
+
+    const bgStatus = doc.createElement('div');
+    bgStatus.className = 'xwm-sys-status';
+    bgStatus.dataset.xwmBgStatus = '';
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      bgStatus.textContent = 'Processing wallpaper image...';
+      try {
+        const dataUrl = await optimizeWallpaperFile(file);
+        const saveRes = this.setDesktopBackground({ image: dataUrl });
+        if (saveRes && saveRes.ok === false) {
+          bgStatus.textContent = `Applied for session (${saveRes.error})`;
+        }
+      } catch (err) {
+        bgStatus.textContent = `Error: ${err.message}`;
+      } finally {
+        fileInput.value = '';
+      }
+    });
+
+    fitSelect.addEventListener('change', () => {
+      this.setDesktopBackground({ fit: fitSelect.value });
+    });
+    clearImgBtn.addEventListener('click', () => {
+      this.setDesktopBackground({ image: null });
+    });
+    resetBgBtn.addEventListener('click', () => {
+      this.resetDesktopBackground();
+    });
+
+    imgRow.append(fileInput, fitSelect, clearImgBtn, resetBgBtn);
+
+    const iconsRow = doc.createElement('div');
+    iconsRow.className = 'xwm-sys-bg-row';
+
+    const iconsToggleLabel = doc.createElement('label');
+    iconsToggleLabel.className = 'xwm-sys-checkbox';
+    const iconsToggle = doc.createElement('input');
+    iconsToggle.type = 'checkbox';
+    iconsToggle.dataset.xwmIconsToggle = '';
+    const iconsToggleText = doc.createElement('span');
+    iconsToggleText.textContent = 'Show Desktop Icons';
+    iconsToggleLabel.append(iconsToggle, iconsToggleText);
+
+    const arrangeIconsBtn = doc.createElement('button');
+    arrangeIconsBtn.type = 'button';
+    arrangeIconsBtn.className = 'xwm-sys-btn';
+    arrangeIconsBtn.dataset.xwmIconsArrange = '';
+    arrangeIconsBtn.textContent = 'ARRANGE ICONS';
+
+    iconsToggle.addEventListener('change', () => {
+      this.setDesktopIconsVisible(iconsToggle.checked);
+    });
+    arrangeIconsBtn.addEventListener('click', () => {
+      this.arrangeDesktopIcons();
+    });
+
+    iconsRow.append(iconsToggleLabel, arrangeIconsBtn);
+
+    bgSec.append(colorRow, imgRow, bgPreview, bgStatus, iconsRow);
+
+    // 4. Taskbar Position & Workspace Actions
     const panelSec = makeSection('Taskbar & Layout');
     const panelRow = doc.createElement('div');
     panelRow.className = 'xwm-sys-btn-row';
@@ -3741,13 +5055,14 @@ export class XWindowManager extends EventTarget {
     proxyRow.append(proxyInput, proxySaveBtn, proxyTestBtn);
     proxySec.append(proxyRow, proxyStatus);
 
-    wrap.append(designSec, themeSec, panelSec, proxySec);
+    wrap.append(designSec, themeSec, bgSec, panelSec, proxySec);
     body.appendChild(wrap);
 
     const syncUi = () => {
       const curDesign = this.getDesign();
       const curTheme = this.getTheme();
       const curPanel = this.getPanelPosition();
+      const curBg = this.getDesktopBackground();
       for (const [id, btn] of designButtons) {
         const active = id === curDesign;
         btn.classList.toggle('is-active', active);
@@ -3763,11 +5078,63 @@ export class XWindowManager extends EventTarget {
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       }
+
+      if (curBg.color && /^#[0-9a-f]{6}$/i.test(curBg.color)) {
+        colorInput.value = curBg.color;
+      }
+      colorHexLabel.textContent = curBg.color ? curBg.color : 'Design default';
+      clearColorBtn.disabled = !curBg.color;
+      clearImgBtn.disabled = !curBg.image;
+      resetBgBtn.disabled = !curBg.color && !curBg.image;
+      fitSelect.value = curBg.fit;
+
+      if (curBg.color) {
+        bgPreview.style.setProperty('background-color', curBg.color);
+      } else {
+        bgPreview.style.removeProperty('background-color');
+      }
+      if (curBg.image) {
+        bgPreview.style.setProperty('background-image', `url("${curBg.image}")`);
+        bgPreview.style.setProperty(
+          'background-size',
+          curBg.fit === 'tile'
+            ? 'auto'
+            : curBg.fit === 'stretch'
+              ? '100% 100%'
+              : curBg.fit === 'contain'
+                ? 'contain'
+                : 'cover'
+        );
+      } else {
+        bgPreview.style.removeProperty('background-image');
+      }
+
+      const parts = [];
+      if (curBg.color) parts.push(`Color ${curBg.color}`);
+      if (curBg.image) {
+        const kb = Math.max(1, Math.round(curBg.image.length / 1024));
+        parts.push(`Custom image (~${kb} KB, ${curBg.fit})`);
+      }
+      bgStatus.textContent =
+        parts.length > 0
+          ? `Active: ${parts.join(' + ')}`
+          : 'Active: Built-in Design wallpaper';
+
+      iconsToggle.checked = this.getDesktopIconsVisible();
+      iconsToggle.disabled = !this.#desktopIconsEnabled;
+      arrangeIconsBtn.disabled = !this.#desktopIconsEnabled;
     };
 
-    this.on('design:change', syncUi, { signal: ctx.signal });
-    this.on('theme:change', syncUi, { signal: ctx.signal });
-    this.on('panel:change', syncUi, { signal: ctx.signal });
+    const offs = [
+      this.on('design:change', syncUi),
+      this.on('theme:change', syncUi),
+      this.on('panel:change', syncUi),
+      this.on('background:change', syncUi),
+      this.on('icons:change', syncUi),
+    ];
+    ctx.onDestroy(() => {
+      for (const off of offs) off();
+    });
     syncUi();
   }
 
@@ -4318,9 +5685,28 @@ export class XWindowManager extends EventTarget {
     if (this.#apps.has(SYSTEM_APP_IDS.SETTINGS)) {
       items.push({
         id: 'open-settings',
-        label: 'Settings...',
+        label: 'Desktop Background & Settings...',
         onSelect: () => this.open(SYSTEM_APP_IDS.SETTINGS),
       });
+    }
+
+    if (this.#desktopIconsEnabled) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'arrange-icons',
+          label: 'Arrange Desktop Icons (Grid)',
+          onSelect: () => this.arrangeDesktopIcons(),
+        },
+        {
+          id: 'toggle-desktop-icons',
+          label: this.#desktopIconsVisible
+            ? 'Hide Desktop Icons'
+            : 'Show Desktop Icons',
+          onSelect: () =>
+            this.setDesktopIconsVisible(!this.#desktopIconsVisible),
+        }
+      );
     }
 
     items.push(
@@ -4332,6 +5718,55 @@ export class XWindowManager extends EventTarget {
         onSelect: () => this.#triggerResetLayout(),
       }
     );
+
+    return items;
+  }
+
+  #buildIconMenuItems(appId) {
+    const app = this.#apps.get(appId);
+    if (!app) return [];
+    const shown = this.#isAppShownOnDesktop(app);
+    const items = [
+      {
+        id: 'icon-open',
+        label: `Open ${app.title}`,
+        onSelect: () => this.open(appId),
+      },
+      { type: 'separator' },
+      {
+        id: 'icon-pin-toggle',
+        label: shown ? 'Remove from Desktop' : 'Pin to Desktop',
+        onSelect: () => this.setDesktopIconPinned(appId, !shown),
+      },
+    ];
+
+    if (shown) {
+      items.push({
+        id: 'icon-reset-pos',
+        label: 'Reset Icon Position',
+        onSelect: () => {
+          this.#iconPositions.delete(appId);
+          this.#renderDesktopIcons();
+          this.#saveIcons();
+          this.#emit('icons:change', {
+            action: 'reset-pos',
+            appId,
+            icons: this.getDesktopIcons(),
+          });
+        },
+      });
+    }
+
+    if (this.#desktopIconsEnabled) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'arrange-icons',
+          label: 'Arrange Desktop Icons (Grid)',
+          onSelect: () => this.arrangeDesktopIcons(),
+        }
+      );
+    }
 
     return items;
   }
@@ -4451,6 +5886,16 @@ export class XWindowManager extends EventTarget {
       }
       if (win.state.mode !== 'minimized') {
         this.#notifyResize(win);
+      }
+    }
+
+    for (const [id, pos] of [...this.#iconPositions.entries()]) {
+      const clampedIcon = this.#clampIconPos(pos.x, pos.y);
+      this.#iconPositions.set(id, clampedIcon);
+      const btn = this.#iconElements.get(id);
+      if (btn) {
+        btn.style.setProperty('--xwm-icon-x', `${clampedIcon.x}px`);
+        btn.style.setProperty('--xwm-icon-y', `${clampedIcon.y}px`);
       }
     }
   }
@@ -4575,6 +6020,32 @@ export class XWindowManager extends EventTarget {
         if (!target) return;
         if (target.closest?.('.xwm-body')) {
           this.closeContextMenu(false);
+          return;
+        }
+
+        const iconBtn = target.closest?.('[data-xwm-desktop-icon]');
+        if (iconBtn?.dataset?.xwmDesktopIcon && this.#apps.has(iconBtn.dataset.xwmDesktopIcon)) {
+          e.preventDefault();
+          const appId = iconBtn.dataset.xwmDesktopIcon;
+          this.#selectDesktopIcon(appId, false);
+          this.openContextMenu({
+            x: e.clientX ?? 0,
+            y: e.clientY ?? 0,
+            kind: 'icon',
+            appId,
+          });
+          return;
+        }
+
+        const startApp = target.closest?.('[data-xwm-start-app]');
+        if (startApp?.dataset?.xwmStartApp && this.#apps.has(startApp.dataset.xwmStartApp)) {
+          e.preventDefault();
+          this.openContextMenu({
+            x: e.clientX ?? 0,
+            y: e.clientY ?? 0,
+            kind: 'icon',
+            appId: startApp.dataset.xwmStartApp,
+          });
           return;
         }
 

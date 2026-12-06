@@ -976,3 +976,276 @@ test('custom context menu on desktop, window frames, taskbar pills, body pass-th
     env.cleanup();
   }
 });
+
+test('working desktop icons: auto-shortcuts, selection, dblclick launch, drag persistence, spatial nav & pinning', () => {
+  const storage = createMemoryStorage();
+  const env1 = installDomGlobals();
+  const wm1 = createDesktop(env1.document.body, {
+    storage,
+    storageKey: 'desktop_icons_test',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    const els = wm1.getElements();
+    els.workspace._setMockRect(1000, 600);
+    els.root._setMockRect(1000, 640);
+    wm1.arrangeDesktopIcons('column');
+
+    wm1
+      .registerApp({
+        id: 'app1',
+        title: 'First Tool',
+      })
+      .registerApp({
+        id: 'app2',
+        title: 'Second Tool',
+      })
+      .registerApp({
+        id: 'hidden-app',
+        title: 'No Shortcut',
+        desktopIcon: false,
+      });
+
+    // Only non-system user apps without desktopIcon:false show by default
+    const icon1 = els.desktopIcons.querySelector('[data-xwm-desktop-icon="app1"]');
+    const icon2 = els.desktopIcons.querySelector('[data-xwm-desktop-icon="app2"]');
+    const hiddenEl = els.desktopIcons.querySelector('[data-xwm-desktop-icon="hidden-app"]');
+    const settingsIcon = els.desktopIcons.querySelector(
+      `[data-xwm-desktop-icon="${SYSTEM_APP_IDS.SETTINGS}"]`
+    );
+    assert.ok(icon1);
+    assert.ok(icon2);
+    assert.equal(hiddenEl, null);
+    assert.equal(settingsIcon, null);
+    assert.equal(icon1.querySelector('img').getAttribute('src').startsWith('data:image/svg+xml'), true);
+
+    // Double-click launches window
+    icon1.dispatchEvent(new env1.MockEvent('dblclick', { bubbles: true }));
+    assert.ok(wm1.getWindow('app1'));
+
+    // Drag threshold < 5px selects without moving; >= 5px moves, rounds to 4px, clamps & persists
+    icon1.dispatchEvent(
+      new env1.MockEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 11,
+        clientX: 20,
+        clientY: 20,
+      })
+    );
+    icon1.dispatchEvent(
+      new env1.MockEvent('pointermove', {
+        pointerId: 11,
+        buttons: 1,
+        clientX: 22,
+        clientY: 21,
+      })
+    );
+    env1.flushRAF();
+    assert.equal(icon1.classList.contains('is-selected'), true);
+    assert.equal(icon1.classList.contains('is-dragging'), false);
+
+    icon1.dispatchEvent(
+      new env1.MockEvent('pointermove', {
+        pointerId: 11,
+        buttons: 1,
+        clientX: 245,
+        clientY: 163,
+      })
+    );
+    env1.flushRAF();
+    assert.equal(icon1.classList.contains('is-dragging'), true);
+    icon1.dispatchEvent(
+      new env1.MockEvent('pointerup', {
+        pointerId: 11,
+        buttons: 0,
+        clientX: 245,
+        clientY: 163,
+      })
+    );
+    assert.equal(icon1.classList.contains('is-dragging'), false);
+
+    const movedEntry = wm1.getDesktopIcons().find((i) => i.appId === 'app1');
+    assert.ok(movedEntry.x > 200);
+    assert.equal(movedEntry.x % 4, 0);
+    assert.equal(movedEntry.y % 4, 0);
+
+    // Spatial keyboard navigation & Enter launch
+    icon1._setMockRect(84, 84, movedEntry.x, movedEntry.y);
+    icon2._setMockRect(84, 84, 16, 112);
+    icon2.focus();
+    icon2.dispatchEvent(
+      new env1.MockEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    assert.equal(env1.document.activeElement?.dataset?.xwmDesktopIcon, 'app1');
+
+    // Alt + Arrow nudges icon position via keyboard
+    const beforeNudgeX = movedEntry.x;
+    icon1.dispatchEvent(
+      new env1.MockEvent('keydown', {
+        key: 'ArrowRight',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    const afterNudge = wm1.getDesktopIcons().find((i) => i.appId === 'app1');
+    assert.equal(afterNudge.x, beforeNudgeX + 16);
+
+    // Pin Settings via right-click on Start Menu item & verify icon context menu + Ctrl+Right-Click bypass
+    const startSettingsItem = els.startMenu.querySelector(
+      `[data-xwm-start-app="${SYSTEM_APP_IDS.SETTINGS}"]`
+    );
+    const startCtxEvt = new env1.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 300,
+    });
+    startSettingsItem.dispatchEvent(startCtxEvt);
+    assert.equal(startCtxEvt.defaultPrevented, true);
+    const pinMenu = els.root.querySelector('[data-xwm-context-menu]');
+    assert.equal(pinMenu.dataset.xwmContextKind, 'icon');
+    pinMenu.querySelector('[data-xwm-menu-action="icon-pin-toggle"]').click();
+    assert.ok(
+      els.desktopIcons.querySelector(
+        `[data-xwm-desktop-icon="${SYSTEM_APP_IDS.SETTINGS}"]`
+      )
+    );
+
+    const freshIcon1 = els.desktopIcons.querySelector('[data-xwm-desktop-icon="app1"]');
+    const ctrlIconEvt = new env1.MockEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      clientX: 200,
+      clientY: 200,
+    });
+    freshIcon1.dispatchEvent(ctrlIconEvt);
+    assert.equal(ctrlIconEvt.defaultPrevented, false);
+
+    // Visibility toggle + Arrange Icons
+    wm1.setDesktopIconsVisible(false);
+    assert.equal(els.desktopIcons.hidden, true);
+    wm1.setDesktopIconsVisible(true);
+    assert.equal(els.desktopIcons.hidden, false);
+
+    const savedX = afterNudge.x;
+    const savedY = afterNudge.y;
+    wm1.destroy();
+
+    // Fresh instance restores icon coordinates & pinned Settings icon
+    const env2 = installDomGlobals();
+    const wm2 = createDesktop(env2.document.body, {
+      storage,
+      storageKey: 'desktop_icons_test',
+      saveDebounceMs: 0,
+    });
+    wm2.getElements().workspace._setMockRect(1000, 600);
+    wm2.registerApp({ id: 'app1', title: 'First Tool' });
+    wm2.registerApp({ id: 'app2', title: 'Second Tool' });
+    const restoredApp1 = wm2.getDesktopIcons().find((i) => i.appId === 'app1');
+    assert.equal(restoredApp1.x, savedX);
+    assert.equal(restoredApp1.y, savedY);
+    assert.equal(wm2.isDesktopIconPinned(SYSTEM_APP_IDS.SETTINGS), true);
+
+    wm2.arrangeDesktopIcons('column');
+    const arrangedApp1 = wm2.getDesktopIcons().find((i) => i.appId === 'app1');
+    assert.equal(arrangedApp1.x, 16);
+
+    wm2.destroy();
+    env2.cleanup();
+  } finally {
+    env1.cleanup();
+  }
+});
+
+test('custom desktop backgrounds: color + uploaded image data URI persistence, sanitization & Settings UI', () => {
+  const storage = createMemoryStorage();
+  const env1 = installDomGlobals();
+  const sampleDataImg =
+    'data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%204%204%27%3E%3Crect%20width%3D%274%27%20height%3D%274%27%20fill%3D%27%2310b981%27%2F%3E%3C%2Fsvg%3E';
+
+  const wm1 = createDesktop(env1.document.body, {
+    storage,
+    storageKey: 'bg_persist_test',
+    saveDebounceMs: 0,
+  });
+
+  try {
+    const els = wm1.getElements();
+
+    // Unsafe CSS color / image injection must be rejected
+    assert.throws(
+      () => wm1.setDesktopBackground({ color: 'red; background: url(evil)' }),
+      /Invalid or unsafe background color/
+    );
+    assert.throws(
+      () => wm1.setDesktopBackground({ image: 'javascript:alert(1)' }),
+      /Invalid or unsafe background image/
+    );
+
+    // Valid custom color + image + fit applies cleanly
+    const saveRes = wm1.setDesktopBackground({
+      color: '#1e3a5f',
+      image: sampleDataImg,
+      fit: 'tile',
+    });
+    assert.equal(saveRes.ok, true);
+    assert.equal('xwmHasBgColor' in els.root.dataset, true);
+    assert.equal('xwmHasBgImage' in els.root.dataset, true);
+    assert.equal(els.root.style.getPropertyValue('--xwm-custom-bg-color'), '#1e3a5f');
+    assert.equal(els.root.style.getPropertyValue('--xwm-custom-bg-repeat'), 'repeat');
+    assert.equal(els.root.style.getPropertyValue('--xwm-custom-bg-size'), 'auto');
+
+    // Settings UI controls update and stay in sync
+    const settingsWin = wm1.open(SYSTEM_APP_IDS.SETTINGS);
+    const colorInput = settingsWin.body.querySelector('[data-xwm-bg-color-input]');
+    const fitSelect = settingsWin.body.querySelector('[data-xwm-bg-fit]');
+    assert.ok(colorInput);
+    assert.ok(fitSelect);
+    assert.equal(fitSelect.value, 'tile');
+    fitSelect.value = 'contain';
+    fitSelect.dispatchEvent(new env1.MockEvent('change', { bubbles: true }));
+    assert.equal(wm1.getDesktopBackground().fit, 'contain');
+
+    wm1.destroy();
+
+    // Fresh instance restores color, image, and fit from storage
+    const env2 = installDomGlobals();
+    const wm2 = createDesktop(env2.document.body, {
+      storage,
+      storageKey: 'bg_persist_test',
+      saveDebounceMs: 0,
+    });
+    const restoredBg = wm2.getDesktopBackground();
+    assert.equal(restoredBg.color, '#1e3a5f');
+    assert.equal(restoredBg.image, sampleDataImg);
+    assert.equal(restoredBg.fit, 'contain');
+    assert.equal(
+      wm2.getElements().root.style.getPropertyValue('--xwm-custom-bg-color'),
+      '#1e3a5f'
+    );
+
+    // Reset clears both storage and DOM attributes
+    wm2.resetDesktopBackground();
+    assert.deepEqual(wm2.getDesktopBackground(), {
+      color: null,
+      image: null,
+      fit: 'cover',
+    });
+    assert.equal('xwmHasBgColor' in wm2.getElements().root.dataset, false);
+    assert.equal('xwmHasBgImage' in wm2.getElements().root.dataset, false);
+    assert.equal(storage.getItem('bg_persist_test:wallpaper'), null);
+
+    wm2.destroy();
+    env2.cleanup();
+  } finally {
+    env1.cleanup();
+  }
+});

@@ -251,6 +251,8 @@
           'theme:change',
           'webapp:add',
           'webapp:remove',
+          'icons:change',
+          'background:change',
         ];
         for (const evName of wmEvents) {
           wm.on(
@@ -372,6 +374,8 @@
           'panel:change',
           'webapp:add',
           'webapp:remove',
+          'icons:change',
+          'background:change',
         ];
         for (const ev of events) {
           wm.on(ev, refresh, { signal: ctx.signal });

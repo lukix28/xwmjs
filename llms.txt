@@ -23,11 +23,12 @@
 - `SYSTEM_APP_IDS`: `{ SETTINGS: 'xwm:settings', APP_MANAGER: 'xwm:app-manager' }`
 - `createDesktop(target?, options?)` / `XWindowManager.mount(target?, options?) -> XWindowManager`
   - `target`: `HTMLElement | string` (defaults to `document.body`)
-  - `options`: `{ theme?: ThemeName, design?: DesignName, panelPosition?: 'bottom'|'top', fullscreen?: boolean, systemApps?: boolean|{ settings?, appManager? }, proxyUrl?: string|null, showTrayMenu?: boolean, showClock?: boolean, clockFormat?: '24h'|'12h', defaultApps?: string[], onResetLayout?: (wm) => void, contextMenu?: boolean|ContextMenuBuilder, storageKey?: string, storage?: StorageAdapter|null, startLabel?: string, showStartButton?: boolean, showTaskbar?: boolean, showTray?: boolean, trayBadges?: Array<{ label?, telemetryKey, initialValue?, format? }>, trayActions?: Array<{ id?, label, title?, onClick?: (wm, ev) => void }>, minWidth?, minHeight?, cascadeOffset?, keyboardStep?, saveDebounceMs? }`
+  - `options`: `{ theme?: ThemeName, design?: DesignName, panelPosition?: 'bottom'|'top', fullscreen?: boolean, systemApps?: boolean|{ settings?, appManager? }, desktopIcons?: boolean|{ show?, includeSystem?, arrange?, cellWidth?, cellHeight? }, desktopBackground?: { color?, image?, fit? }, proxyUrl?: string|null, showTrayMenu?: boolean, showClock?: boolean, clockFormat?: '24h'|'12h', defaultApps?: string[], onResetLayout?: (wm) => void, contextMenu?: boolean|ContextMenuBuilder, storageKey?: string, storage?: StorageAdapter|null, startLabel?: string, showStartButton?: boolean, showTaskbar?: boolean, showTray?: boolean, trayBadges?: Array<{ label?, telemetryKey, initialValue?, format? }>, trayActions?: Array<{ id?, label, title?, onClick?: (wm, ev) => void }>, minWidth?, minHeight?, cascadeOffset?, keyboardStep?, saveDebounceMs? }`
 - `new XWindowManager(config)` (Bring-Your-Own-DOM mode: `{ root?, workspace, panel?, taskbar?, startBtn?, startMenu?, tray?, announcer?, ...options }`)
 - **App Registry:** `registerApp(appDef): this`, `unregisterApp(appId, { closeOpen? }): boolean`, `getApps({ includeSystem? })`
   - `appDef`: `{ id, title, category?, icon?, system?, url?, defaultRect?: { x?, y?, w?, h? }, minWidth?, minHeight?, maxWidth?, maxHeight?, singleton?: boolean, resizable?: boolean, draggable?: boolean, closable?: boolean, minimizable?: boolean, maximizable?: boolean, serializeState?: (body, ctx) => unknown, onMount?: (body, ctx) => void | (() => void), onResize?, onFocus?, onBlur?, onBeforeClose?, onDestroy? }`
 - **Web Apps & Proxy:** `await addWebApp({ url, title?, category?, icon?, useProxy?, open?, defaultRect? }): Promise<WebAppEntry>`, `registerWebApp(def)`, `removeWebApp(appId)`, `getWebApps()`, `setProxyUrl(url)`, `getProxyUrl()`
+- **Desktop Icons & Backgrounds:** `arrangeDesktopIcons(strategy?: 'column'|'row')`, `setDesktopIconsVisible(visible)`, `getDesktopIconsVisible()`, `setDesktopIconPinned(appId, pinned)`, `isDesktopIconPinned(appId)`, `setDesktopIconPosition(appId, { x, y })`, `getDesktopIcons()`, `setDesktopBackground({ color?, image?, fit? })`, `resetDesktopBackground()`, `getDesktopBackground()`
 - **Design & Appearance:** `setDesign(design)`, `getDesign()`, `setTheme(theme)`, `getTheme()`, `setPanelPosition('bottom'|'top')`, `getPanelPosition()`, `getAvailableDesigns()`, `getAvailableThemes()`
 - **Window Operations:** `open(appId, overrides?): WindowHandle`, `close(winId, { force? }): boolean`, `focus(winId): boolean`, `setMode(winId, 'normal'|'minimized'|'maximized')`, `toggleMinimize(winId)`, `toggleMaximize(winId)`, `setTitle(winId, title)`, `setRect(winId, partialRect)`, `getRect(winId)`, `getWindow(winId)`, `snapWindow(winId, zone)`
   - `zone`: `'left'|'right'|'top'|'bottom'|'top-left'|'top-right'|'bottom-left'|'bottom-right'|'center'|'maximize'`
@@ -35,7 +36,7 @@
 - **O(1) Telemetry:** `bindTelemetry(key, el, { format? }): () => void`, `pushTelemetry(key, val)`, `pushTelemetryBatch(record)`, `getTelemetry(key)`
 - **Persistence & State:** `exportLayout()`, `saveLayout({ immediate? })`, `importLayout(payload, fallbackAppIds?)`, `restoreLayout(fallbackAppIds?)`, `resetLayout(defaultAppIds?)`
 - **Theming, Menus, Events & Inspection:** `openContextMenu({ x, y, kind?, winId?, items? })`, `closeContextMenu()`, `getSnapshot()`, `getElements()`, `on(eventName, fn, opts): () => void`, `announce(msg)`, `destroy({ removeDom? })` (`Ctrl + Right-Click` always preserves the native browser context menu; right-clicks inside `.xwm-body` are never intercepted)
-- **Events (`CustomEvent.detail`):** `'app:register'`, `'app:unregister'`, `'window:open'`, `'window:beforeclose'` (cancelable), `'window:close'`, `'window:focus'`, `'window:blur'`, `'window:move'`, `'window:resize'`, `'window:mode'`, `'layout:tile'`, `'layout:save'`, `'layout:restore'`, `'telemetry:update'`, `'theme:change'`, `'design:change'`, `'panel:change'`, `'proxy:change'`, `'webapp:add'`, `'webapp:remove'`, `'contextmenu:open'`, `'destroy'`
+- **Events (`CustomEvent.detail`):** `'app:register'`, `'app:unregister'`, `'window:open'`, `'window:beforeclose'` (cancelable), `'window:close'`, `'window:focus'`, `'window:blur'`, `'window:move'`, `'window:resize'`, `'window:mode'`, `'layout:tile'`, `'layout:save'`, `'layout:restore'`, `'telemetry:update'`, `'theme:change'`, `'design:change'`, `'panel:change'`, `'proxy:change'`, `'webapp:add'`, `'webapp:remove'`, `'icons:change'`, `'background:change'`, `'contextmenu:open'`, `'destroy'`
 - **Dev/Test Server (`server.js` / `npm run serve`):** Zero-dependency Node HTTP server on `127.0.0.1:8080` exposing wildcard CORS, runtime metrics, & frame proxy routes: `GET /__xwm_proxy/health`, `GET /__xwm_proxy/metrics`, `GET /__xwm_proxy/meta?url=...`, `ALL /__xwm_proxy/frame?url=...`, `ALL /__xwm_proxy/raw?url=...`, and `/__xwm_proxy/https://...`. Local dev/test only.
 
 ## 4. Canonical Copy-Paste Recipes
@@ -100,12 +101,13 @@ wm.registerApp({
 ```
 
 ## 5. Deterministic DOM Hooks (`data-xwm-*`) & `getSnapshot()`
-- `[data-xwm-root]` (`data-xwm-theme`, `data-xwm-design`, `data-xwm-fullscreen`, `data-xwm-panel-pos`)
-- `[data-xwm-workspace]`
+- `[data-xwm-root]` (`data-xwm-theme`, `data-xwm-design`, `data-xwm-fullscreen`, `data-xwm-panel-pos`, `data-xwm-has-bg-color`, `data-xwm-has-bg-image`)
+- `[data-xwm-workspace]`, `[data-xwm-desktop-icons]`, `[data-xwm-desktop-icon="<appId>"]`
 - `[data-xwm-panel]`, `[data-xwm-start-btn]`, `[data-xwm-start-menu]`, `[data-xwm-start-apps]`, `[data-xwm-start-system]`, `[data-xwm-taskbar]`, `[data-xwm-tray]`, `[data-xwm-tray-menu-btn]`, `[data-xwm-tray-menu]`, `[data-xwm-tray-clock]`, `[data-xwm-clock-time]`, `[data-xwm-clock-date]`, `[data-xwm-context-menu]`
 - `[data-xwm-start-app="<appId>"]` (default system entries: `xwm:settings`, `xwm:app-manager`)
 - `[data-xwm-design-choice="<design>"]`, `[data-xwm-theme-choice="<theme>"]`, `[data-xwm-panel-choice="bottom|top"]`
 - `[data-xwm-app-manager-form]`, `[data-xwm-web-app-list]`, `[data-xwm-installed-app="<appId>"]`
+- `[data-xwm-bg-color-input]`, `[data-xwm-bg-file-input]`, `[data-xwm-bg-fit]`, `[data-xwm-bg-preview]`, `[data-xwm-bg-status]`, `[data-xwm-icons-toggle]`, `[data-xwm-icons-arrange]`
 - `[data-xwm-window="<winId>"]` (`data-xwm-app="<appId>"`, `data-mode="normal|minimized|maximized"`, `role="dialog"`)
 - `[data-xwm-body="<winId>"]`
 - `[data-xwm-act="move|min|max|close"]`, `[data-xwm-resize="n|s|e|w|ne|nw|se|sw"]`

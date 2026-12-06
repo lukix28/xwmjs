@@ -34,7 +34,41 @@ export type DesignName =
   | 'nyancat';
 export type PanelPosition = 'bottom' | 'top';
 export type ClockFormat = '24h' | '12h';
-export type ContextMenuKind = 'desktop' | 'window' | 'panel';
+export type ContextMenuKind = 'desktop' | 'window' | 'panel' | 'icon';
+export type BackgroundFit = 'cover' | 'contain' | 'tile' | 'center' | 'stretch';
+export type IconArrangeStrategy = 'column' | 'row';
+
+export interface DesktopBackgroundState {
+  color: string | null;
+  image: string | null;
+  fit: BackgroundFit;
+}
+
+export interface DesktopBackgroundUpdate {
+  color?: string | null;
+  image?: string | null;
+  fit?: BackgroundFit;
+}
+
+export type DesktopIconsOption =
+  | boolean
+  | {
+      show?: boolean;
+      includeSystem?: boolean;
+      arrange?: IconArrangeStrategy;
+      cellWidth?: number;
+      cellHeight?: number;
+    };
+
+export interface DesktopIconEntry {
+  appId: string;
+  label: string;
+  x: number;
+  y: number;
+  icon: string;
+  visible: boolean;
+  pinned: boolean;
+}
 
 export interface ContextMenuItem {
   type?: 'item' | 'separator';
@@ -51,6 +85,7 @@ export interface ContextMenuItem {
 export type ContextMenuBuilder = (context: {
   kind: ContextMenuKind;
   winId: string | null;
+  appId: string | null;
   defaultItems: ContextMenuItem[];
   wm: XWindowManager;
 }) => ContextMenuItem[] | void;
@@ -127,6 +162,7 @@ export interface WebAppEntry {
 export interface XWindowManagerOptions {
   root?: HTMLElement;
   workspace: HTMLElement;
+  desktopIconsEl?: HTMLElement | null;
   panel?: HTMLElement | null;
   taskbar?: HTMLElement | null;
   startBtn?: HTMLElement | null;
@@ -148,6 +184,8 @@ export interface XWindowManagerOptions {
   panelPosition?: PanelPosition;
   fullscreen?: boolean;
   systemApps?: SystemAppsOption;
+  desktopIcons?: DesktopIconsOption;
+  desktopBackground?: DesktopBackgroundUpdate;
   proxyUrl?: string | null;
   clockFormat?: ClockFormat;
   defaultApps?: string[];
@@ -218,6 +256,14 @@ export interface AppDefinition<TProps = unknown, TState = unknown> {
   category?: string;
   icon?: string | null;
   system?: boolean;
+  desktopIcon?:
+    | boolean
+    | {
+        show?: boolean;
+        label?: string;
+        x?: number;
+        y?: number;
+      };
   url?: string | null;
   defaultRect?: Partial<WindowRect>;
   minWidth?: number;
@@ -320,6 +366,9 @@ export interface DesktopSnapshot {
   design: DesignName;
   panelPosition: PanelPosition;
   proxyUrl: string | null;
+  desktopBackground: DesktopBackgroundState;
+  desktopIconsVisible: boolean;
+  desktopIcons: DesktopIconEntry[];
   bounds: { width: number; height: number };
   focusedId: string | null;
   apps: AppSummary[];
@@ -331,6 +380,7 @@ export interface DesktopSnapshot {
 export interface ShellElements {
   root: HTMLElement;
   workspace: HTMLElement;
+  desktopIcons: HTMLElement | null;
   panel: HTMLElement | null;
   taskbar: HTMLElement | null;
   startBtn: HTMLElement | null;
@@ -368,9 +418,19 @@ export interface XwmEventMap {
   'proxy:change': { proxyUrl: string | null };
   'webapp:add': { app: WebAppEntry };
   'webapp:remove': { appId: string };
+  'icons:change': {
+    action: string;
+    appId?: string;
+    strategy?: IconArrangeStrategy;
+    visible?: boolean;
+    position?: { x: number; y: number };
+    icons: DesktopIconEntry[];
+  };
+  'background:change': DesktopBackgroundState;
   'contextmenu:open': {
     kind: ContextMenuKind;
     winId: string | null;
+    appId: string | null;
     x: number;
     y: number;
   };
@@ -449,9 +509,25 @@ export declare class XWindowManager extends EventTarget {
     y: number;
     kind?: ContextMenuKind;
     winId?: string | null;
+    appId?: string | null;
     items?: ContextMenuItem[];
   }): HTMLElement | null;
   closeContextMenu(restoreFocus?: boolean): void;
+
+  arrangeDesktopIcons(strategy?: IconArrangeStrategy): void;
+  setDesktopIconsVisible(visible: boolean): void;
+  getDesktopIconsVisible(): boolean;
+  setDesktopIconPinned(appId: string, pinned: boolean): void;
+  isDesktopIconPinned(appId: string): boolean;
+  setDesktopIconPosition(appId: string, position: { x: number; y: number }): void;
+  getDesktopIcons(): DesktopIconEntry[];
+
+  setDesktopBackground(options: DesktopBackgroundUpdate): {
+    ok: boolean;
+    error?: string;
+  };
+  resetDesktopBackground(): { ok: boolean; error?: string };
+  getDesktopBackground(): DesktopBackgroundState;
 
   getSnapshot(): DesktopSnapshot;
   getElements(): ShellElements;

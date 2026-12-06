@@ -7,7 +7,10 @@ import {
   XWM_THEMES,
   SYSTEM_APP_IDS,
   type AppDefinition,
+  type BackgroundFit,
   type DesignName,
+  type DesktopBackgroundState,
+  type DesktopIconEntry,
   type DesktopSnapshot,
   type LayoutPayload,
   type MountContext,
@@ -39,6 +42,8 @@ const wm: XWindowManager = createDesktop(document.body, {
   showClock: true,
   clockFormat: '24h',
   defaultApps: ['editor'],
+  desktopIcons: { show: true, includeSystem: false, arrange: 'column' },
+  desktopBackground: { color: '#112233', image: null, fit: 'cover' },
   contextMenu: true,
   storageKey: 'ts_check_v1',
   trayBadges: [
@@ -133,8 +138,29 @@ offDesign();
 const offCtx = wm.on('contextmenu:open', (ev) => {
   void ev.detail.kind;
   void ev.detail.winId;
+  void ev.detail.appId;
 });
 offCtx();
+wm.on('icons:change', (ev) => {
+  const list: DesktopIconEntry[] = ev.detail.icons;
+  void list;
+});
+wm.on('background:change', (ev) => {
+  const bg: DesktopBackgroundState = ev.detail;
+  void bg;
+});
+wm.arrangeDesktopIcons('row');
+wm.setDesktopIconsVisible(true);
+const iconsVisible: boolean = wm.getDesktopIconsVisible();
+wm.setDesktopIconPinned(SYSTEM_APP_IDS.SETTINGS, true);
+const isPinned: boolean = wm.isDesktopIconPinned(SYSTEM_APP_IDS.SETTINGS);
+wm.setDesktopIconPosition('editor', { x: 40, y: 80 });
+const bgFit: BackgroundFit = 'tile';
+wm.setDesktopBackground({ color: '#102030', fit: bgFit });
+wm.resetDesktopBackground();
+void iconsVisible;
+void isPinned;
+void wm.getElements().desktopIcons;
 wm.openContextMenu({ x: 100, y: 100, kind: 'desktop' });
 wm.closeContextMenu();
 void wm.getElements().clock;

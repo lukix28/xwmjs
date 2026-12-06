@@ -599,6 +599,117 @@
     background-size: var(--xwm-workspace-pattern-size);
   }
 
+  .xwm-root[data-xwm-has-bg-color] .xwm-workspace {
+    background-color: var(--xwm-custom-bg-color);
+  }
+
+  .xwm-root[data-xwm-has-bg-image] .xwm-workspace {
+    background-image: var(--xwm-custom-bg-image);
+    background-size: var(--xwm-custom-bg-size, cover);
+    background-repeat: var(--xwm-custom-bg-repeat, no-repeat);
+    background-position: var(--xwm-custom-bg-pos, center center);
+  }
+
+  .xwm-root[data-xwm-theme="high-contrast"] .xwm-workspace,
+  .xwm-root[data-xwm-has-bg-color][data-xwm-theme="high-contrast"] .xwm-workspace,
+  .xwm-root[data-xwm-has-bg-image][data-xwm-theme="high-contrast"] .xwm-workspace {
+    background-color: var(--xwm-bg-desktop);
+    background-image: none;
+  }
+
+  /* Interactive Desktop Icons Layer (always below windows at z-index: 1) */
+  .xwm-desktop-icons {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .xwm-desktop-icons[hidden] {
+    display: none;
+  }
+
+  .xwm-desktop-icon {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 84px;
+    padding: 6px 4px;
+    transform: translate3d(var(--xwm-icon-x, 0px), var(--xwm-icon-y, 0px), 0);
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid transparent;
+    border-radius: var(--xwm-control-radius);
+    background: transparent;
+    color: var(--xwm-text-primary);
+    cursor: pointer;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .xwm-desktop-icon:hover {
+    border-color: var(--xwm-border-subtle);
+    background: rgba(79, 124, 255, 0.14);
+  }
+
+  .xwm-desktop-icon.is-selected,
+  .xwm-desktop-icon:focus-visible {
+    border-color: var(--xwm-border-focus);
+    background: rgba(79, 124, 255, 0.24);
+  }
+
+  .xwm-desktop-icon.is-dragging {
+    will-change: transform;
+    opacity: 0.86;
+    cursor: grabbing;
+  }
+
+  .xwm-desktop-icon-img {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+    pointer-events: none;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+  }
+
+  .xwm-desktop-icon-label {
+    max-width: 100%;
+    padding: 2px 5px;
+    border-radius: var(--xwm-control-radius);
+    background: rgba(11, 13, 18, 0.74);
+    color: #f8fafc;
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+
+  .xwm-root[data-xwm-theme="light"] .xwm-desktop-icon-label {
+    background: rgba(255, 255, 255, 0.86);
+    color: #111827;
+  }
+
+  .xwm-root[data-xwm-theme="high-contrast"] .xwm-desktop-icon-label {
+    background: #000000;
+    color: #ffffff;
+    border: 1px solid #ffffff;
+  }
+
+  .xwm-root[data-xwm-theme="high-contrast"] .xwm-desktop-icon.is-selected .xwm-desktop-icon-label {
+    border-color: #ffd400;
+    color: #ffd400;
+  }
+
   .xwm-workspace.is-interacting iframe {
     pointer-events: none;
   }
@@ -1012,6 +1123,57 @@
     font-family: var(--xwm-font-mono);
     font-size: 11px;
     color: var(--xwm-text-muted);
+  }
+
+  .xwm-sys-bg-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .xwm-sys-color-input {
+    width: 44px;
+    height: 28px;
+    padding: 2px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    cursor: pointer;
+    forced-color-adjust: none;
+  }
+
+  .xwm-sys-file-input {
+    flex: 1 1 180px;
+    min-width: 0;
+    min-height: 28px;
+    padding: 3px 6px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+  }
+
+  .xwm-sys-select {
+    min-height: 28px;
+    padding: 3px 8px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-elevated);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+  }
+
+  .xwm-sys-bg-preview {
+    height: 44px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background-color: var(--xwm-bg-desktop);
+    background-position: center center;
+    background-repeat: no-repeat;
   }
 
   .xwm-sys-app-list {
@@ -1513,6 +1675,10 @@
 
   /* Forced Colors / High-Contrast OS Mode Compatibility */
   @media (forced-colors: active) {
+    .xwm-workspace {
+      background-image: none;
+    }
+
     .xwm-window,
     .xwm-panel,
     .xwm-start-menu,
@@ -1525,6 +1691,7 @@
     .xwm-tray-menu-btn,
     .xwm-task-pill,
     .xwm-tray-badge,
+    .xwm-desktop-icon-label,
     .xwm-sys-btn,
     .xwm-sys-design-card {
       border-color: ButtonBorder;
@@ -1534,6 +1701,8 @@
 
     .xwm-window.is-focused,
     .xwm-task-pill.is-active,
+    .xwm-desktop-icon.is-selected,
+    .xwm-desktop-icon:focus-visible,
     .xwm-sys-design-card.is-active {
       border-color: Highlight;
       outline: 2px solid Highlight;
