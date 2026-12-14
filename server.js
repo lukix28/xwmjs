@@ -238,6 +238,91 @@ export function rewriteHtmlForFrame(
   const shimScript = `<script data-xwm-proxy-shim>(function(){
     var PROXY=${safeJsonForScript(proxyPrefix)};
     var BASE=${safeJsonForScript(finalUrl)};
+    var ipcPort=null;
+    var forwardedCombos={'Alt+Tab':true,'Alt+Shift+Tab':true};
+    var shortcutPolicies={};
+    var errTimestamps=[];
+    function postIpc(msg){
+      try{
+        if(ipcPort){ipcPort.postMessage(msg);}
+        else if(window.parent&&window.parent!==window){window.parent.postMessage(msg,'*');}
+      }catch(_){}
+    }
+    function syncShortcuts(list,policies){
+      if(Array.isArray(list)){
+        forwardedCombos={};
+        for(var i=0;i<list.length;i++){
+          if(typeof list[i]==='string'&&list[i]){forwardedCombos[list[i]]=true;}
+        }
+      }
+      if(policies&&typeof policies==='object'){shortcutPolicies=policies;}
+    }
+    window.addEventListener('message',function(e){
+      var d=e&&e.data;
+      if(!d||typeof d!=='object')return;
+      if(d.type==='xwm:ipc-init'){
+        syncShortcuts(d.shortcuts,d.shortcutPolicies);
+        if(e.ports&&e.ports[0]){
+          ipcPort=e.ports[0];
+          ipcPort.onmessage=function(ev){
+            var msg=ev&&ev.data;
+            if(!msg||typeof msg!=='object')return;
+            if(msg.type==='xwm:shortcuts-sync'&&msg.payload){
+              syncShortcuts(msg.payload.shortcuts,msg.payload.shortcutPolicies);
+            }
+          };
+          if(typeof ipcPort.start==='function'){ipcPort.start();}
+        }
+      }else if(d.type==='xwm:shortcuts-sync'&&d.payload){
+        syncShortcuts(d.payload.shortcuts,d.payload.shortcutPolicies);
+      }
+    });
+    function normalizeKey(e){
+      var k=e.key;
+      if(!k||k==='Control'||k==='Alt'||k==='Shift'||k==='Meta'||k==='AltGraph')return '';
+      if(e.code&&/^Digit[0-9]$/.test(e.code)){k=e.code.slice(5);}
+      else if(k===' '){k='Space';}
+      else if(k.length===1&&k>='a'&&k<='z'){k=k.toUpperCase();}
+      else if(k.toLowerCase()==='tab'){k='Tab';}
+      else if(k.toLowerCase()==='escape'||k.toLowerCase()==='esc'){k='Escape';}
+      var mods=[];
+      if(e.ctrlKey)mods.push('Ctrl');
+      if(e.altKey)mods.push('Alt');
+      if(e.shiftKey)mods.push('Shift');
+      if(e.metaKey)mods.push('Meta');
+      mods.push(k);
+      return mods.join('+');
+    }
+    document.addEventListener('pointerdown',function(){
+      postIpc({type:'xwm:focus'});
+    },true);
+    document.addEventListener('keydown',function(e){
+      var combo=normalizeKey(e);
+      if(!combo||!forwardedCombos[combo])return;
+      var t=e.target;
+      var tag=t&&t.tagName;
+      var inInput=Boolean(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||(t&&t.isContentEditable));
+      var pol=shortcutPolicies[combo];
+      var allow=Boolean((pol&&pol.allowInInputs)||combo==='Escape');
+      if(!inInput||allow){e.preventDefault();}
+      postIpc({type:'xwm:key',combo:combo,key:e.key,code:e.code||'',ctrlKey:!!e.ctrlKey,altKey:!!e.altKey,shiftKey:!!e.shiftKey,metaKey:!!e.metaKey,inInput:inInput});
+    },true);
+    function canEmitErr(){
+      var now=Date.now();
+      while(errTimestamps.length&&now-errTimestamps[0]>=1000){errTimestamps.shift();}
+      if(errTimestamps.length>=10)return false;
+      errTimestamps.push(now);
+      return true;
+    }
+    window.addEventListener('error',function(e){
+      if(!canEmitErr())return;
+      postIpc({type:'xwm:frame-error',message:String(e&&e.message||'Error'),filename:String(e&&e.filename||''),lineno:Number(e&&e.lineno||0)});
+    });
+    window.addEventListener('unhandledrejection',function(e){
+      if(!canEmitErr())return;
+      var r=e&&e.reason;
+      postIpc({type:'xwm:frame-error',message:String(r&&r.message?r.message:r||'Unhandled rejection'),filename:'',lineno:0});
+    });
     function resolveHttp(raw){
       if(!raw||typeof raw!=='string')return null;
       var t=raw.trim();
@@ -312,7 +397,7 @@ export function rewriteHtmlForFrame(
       }
     },true);
     function notify(){
-      try{window.parent.postMessage({type:'xwm:frame-nav',url:BASE,title:document.title||''},'*');}catch(_){}
+      postIpc({type:'xwm:frame-nav',url:BASE,title:document.title||''});
     }
     if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',notify);}else{notify();}
   })();</script>`;

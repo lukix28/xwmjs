@@ -15,8 +15,10 @@
 | **Wildcard CORS & Frame Proxy** | Zero-dependency [`server.js`](./server.js) (`npm run serve`) enabling cross-domain sites inside XWM windows/iframes |
 | **V2 Host Extension Primitives** | Per-window X11-style Atoms (`_XWM_PERSIST_*`), Titlebar Slots, and Collapsible Chrome Drawers above `.xwm-body` |
 | **OS Pop-Out & Multi-Display** | Live-DOM `documentPictureInPicture` window detachment/redock with style sync + `getDisplays()` introspection |
+| **V3 Workspaces & EWMH Chrome** | Virtual workspaces (1–9), sticky windows, shading, `alwaysOnTop` z-bands, `transientFor` hierarchies, frameless CSD |
+| **Shortcuts, IPC & Tiling** | Global `XGrabKey` router (`Alt+Tab` MRU HUD), `MessageChannel` iframe bridge, Master-Stack & BSP auto-tiling |
 | **Security** | Zero `innerHTML` / `outerHTML` / `eval` sinks anywhere — 100% Trusted Types & strict-CSP safe |
-| **Human & Agent Ergonomics** | Dual initialization (`createDesktop` + Bring-Your-Own-DOM), [`xwm.d.ts`](./xwm.d.ts), [`llms.txt`](./llms.txt), `getSnapshot()` |
+| **Human & Agent Ergonomics** | Dual initialization (`createDesktop` + Bring-Your-Own-DOM), [`xwm.d.ts`](./xwm.d.ts), [`llms.txt`](./llms.txt), [`./doc/`](./doc/README.md), `getSnapshot()` |
 
 ---
 
@@ -53,11 +55,11 @@ Load directly in any browser using an Import Map over HTTPS with SRI or pinned v
 
 ```html
 <meta name="color-scheme" content="dark light" />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xwmjs@2.0.0/xwm.css" />
 <script type="importmap">
   {
     "imports": {
-      "xwmjs": "https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.js"
+      "xwmjs": "https://cdn.jsdelivr.net/npm/xwmjs@2.0.0/xwm.js"
     }
   }
 </script>
@@ -185,7 +187,7 @@ If you manage your own HTML structure, pass element references to `new XWindowMa
 ## For AI Coding & Browser Agents
 
 > [!IMPORTANT]
-> Read [`llms.txt`](./llms.txt) for a compact, token-efficient API contract and copy-paste templates, and inspect [`xwm.d.ts`](./xwm.d.ts) for exact strict TypeScript types.
+> Read [`doc/README.md`](./doc/README.md) for full architecture, EWMH semantics, `MessageChannel` IPC, and Master-Stack/BSP tiling guides, [`llms.txt`](./llms.txt) for a compact AI agent contract, and [`xwm.d.ts`](./xwm.d.ts) for strict TypeScript types.
 
 ### Engineering Invariants for Generated Code
 
@@ -257,7 +259,7 @@ Browser automation and E2E agents can locate every shell part reliably without b
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "2.0.0",
   "storageVersion": 1,
   "theme": "dark",
   "bounds": { "width": 1280, "height": 764 },
@@ -447,6 +449,9 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `defaultApps` / `onResetLayout` | `string[]` / `(wm) => void` | Auto from `restoreLayout` | Default apps or callback used by Reset Layout in menus |
 | `contextMenu` | `boolean \| ContextMenuBuilder` | `true` | Enables/customizes desktop & window-frame right-click menus (`Ctrl + Right-Click` opens native browser menu) |
 | `showPopOutButton` | `boolean` | `false` | Adds optional `[^]` Document Picture-in-Picture toggle in window controls |
+| `workspaces` | `number \| WorkspaceConfig` | `1` | Configures 1–9 virtual workspaces, ASCII pager visibility, and taskbar filtering |
+| `shortcuts` | `boolean \| ShortcutConfig` | `true` | Enables global shortcut router (`Alt+Tab` MRU HUD, snap keys, workspace switch) |
+| `tilingMode` / `masterRatio` / `tilingGap` | `TilingMode` / `number` | `'floating'` / `0.55` / `0` | Configures Master-Stack, BSP, or Grid dynamic auto-tiling layout behavior |
 
 </details>
 
@@ -476,6 +481,11 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `canPopOut()` / `isPoppedOut(winId)` | `boolean` | Checks Document Picture-in-Picture support or detached window state |
 | `popOut(winId, opts?)` / `redock(winId)` | `Promise<Window>` / `boolean` | Moves live `win.body` into OS floating PiP window with style sync and auto-redock |
 | `getDisplays()` | `Promise<DisplayInfo[]>` | Queries `getScreenDetails()` displays with `screen` fallback |
+| `setWorkspaceCount(n)` / `switchWorkspace(i)` / `setWindowSticky` | `void` / `boolean` | Virtual workspace pager, non-destructive switching, and cross-workspace sticky windows |
+| `setShaded` / `toggleShade` / `setAlwaysOnTop` / `getTransientChildren` | `boolean` / `string[]` | EWMH shading (`data-shaded`), `1000..1899` always-on-top layer, and `WM_TRANSIENT_FOR` trees |
+| `registerShortcut` / `unregisterShortcut` / `getShortcuts` | `() => void` / `ShortcutSummary[]` | Canonical `XGrabKey`-style global shortcut router and `Alt+Tab` MRU switcher HUD |
+| `attachIframeBridge` / `sendWindowMessage` | `() => void` / `boolean` | Dedicated `MessageChannel` IPC bridge (focus, hotkey passthrough, errors, atoms) |
+| `tileWindows(strategy?, opts?)` / `setTilingMode` / `setMasterRatio` / `setWindowFloating` | `void` / `boolean` | `'grid'`, `'horizontal'`, `'vertical'`, `'master-stack'`, `'bsp'`, gaps, and auto-tiling |
 | `snapWindow(winId, zone)` | `void` | Docks to `'left'`, `'right'`, `'top'`, `'bottom'`, quadrants, `'center'`, `'maximize'` |
 | `tileWindows(strategy?)` | `void` | Non-overlapping `'grid'`, `'horizontal'`, or `'vertical'` layout |
 | `cascadeWindows(step?)` | `void` | Cascades visible windows diagonally |
@@ -514,11 +524,12 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 - `setAtom(key, val, opts?)`, `getAtom(key)`, `hasAtom(key)`, `deleteAtom(key)`, `getAtoms()`
 - `mountTitlebarSlot(slotId, renderFn)`, `unmountTitlebarSlot(slotId)`, `setWindowDrawer(el, opts?)`, `toggleWindowDrawer(force?)`, `isWindowDrawerOpen()`
 - `popOut(opts?)`, `redock()`, `isPoppedOut()`
+- `moveToWorkspace(index)`, `setSticky(bool)`, `setShaded(bool)`, `toggleShade()`, `setAlwaysOnTop(bool)`, `setFloating(bool)`, `attachIframeBridge(iframe, opts?)`, `sendMessage(type, payload?)`
 - `bindTelemetry(key, el, opts?)` (automatically unbound when window closes!), `pushTelemetry(key, value)`
 - `onResize(fn)`, `onFocus(fn)`, `onBlur(fn)`, `onBeforeClose(fn)`, `onDestroy(fn)`
 
 Dispatched `CustomEvent` names on `wm` (`wm.on(event, e => e.detail)`):
-`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `window:atom`, `window:drawer`, `window:popout`, `window:redock`, `layout:tile`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `icons:change`, `background:change`, `contextmenu:open`, `destroy`.
+`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `window:atom`, `window:drawer`, `window:popout`, `window:redock`, `workspace:change`, `window:workspace`, `window:shade`, `window:layer`, `window:ipc`, `layout:tile`, `layout:mode`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `icons:change`, `background:change`, `contextmenu:open`, `destroy`.
 
 </details>
 

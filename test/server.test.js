@@ -145,6 +145,11 @@ test('server.js serves static files, wildcard CORS preflight, metadata, frame pr
     assert.equal(frameRes.headers['cross-origin-resource-policy'], undefined);
     assert.match(frameRes.body, new RegExp(`<base href="${upstreamBase}/page">`));
     assert.match(frameRes.body, /data-xwm-proxy-shim/);
+    assert.match(frameRes.body, /xwm:ipc-init/);
+    assert.match(frameRes.body, /xwm:shortcuts-sync/);
+    assert.match(frameRes.body, /xwm:focus/);
+    assert.match(frameRes.body, /xwm:key/);
+    assert.match(frameRes.body, /xwm:frame-error/);
     assert.match(frameRes.body, /target="_self"/);
     assert.equal(frameRes.body.includes('target="_top"'), false);
 

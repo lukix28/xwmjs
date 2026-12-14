@@ -21,7 +21,57 @@ export type SnapZone =
   | 'center'
   | 'maximize';
 
-export type TileStrategy = 'grid' | 'horizontal' | 'vertical';
+export type TileStrategy =
+  | 'grid'
+  | 'horizontal'
+  | 'vertical'
+  | 'master-stack'
+  | 'bsp';
+export type TilingMode = 'floating' | 'grid' | 'master-stack' | 'bsp';
+export type WorkspaceConfig =
+  | number
+  | {
+      count?: number;
+      labels?: string[];
+      showPager?: boolean;
+      filterTaskbar?: boolean;
+    };
+export interface ShortcutOptions {
+  allowInInputs?: boolean;
+  description?: string;
+  priority?: number;
+}
+export interface ShortcutContext {
+  wm: XWindowManager;
+  focusedWinId: string | null;
+  focusedHandle: WindowHandle | null;
+  combo: string;
+  fromIframe: boolean;
+}
+export type ShortcutHandler = (
+  ev: KeyboardEvent | null,
+  context: ShortcutContext
+) => boolean | void;
+export interface ShortcutSummary {
+  combo: string;
+  description: string;
+  allowInInputs: boolean;
+}
+export interface ShortcutConfig {
+  enabled?: boolean;
+  closeShortcut?: boolean;
+}
+export interface TileOptions {
+  gap?: number;
+  masterRatio?: number;
+  respectFloating?: boolean;
+}
+export interface IframeBridgeOptions {
+  allowIframeAtoms?: boolean;
+  syncTitle?: boolean;
+  onNavigate?: (data: { url?: string; title?: string }) => void;
+  onMessage?: (type: string, data: Record<string, unknown>) => void;
+}
 export type ThemeName = 'dark' | 'light' | 'high-contrast';
 export type DesignName =
   | 'industrial'
@@ -118,6 +168,13 @@ export interface WindowState extends WindowRect {
   mode: WindowMode;
   prevMode: 'normal' | 'maximized';
   restoreRect: WindowRect;
+  workspace: number;
+  sticky: boolean;
+  shaded: boolean;
+  alwaysOnTop: boolean;
+  transientFor: string | null;
+  frameless: boolean;
+  floating: boolean;
 }
 
 export interface ResizeMetrics {
@@ -218,6 +275,11 @@ export interface XWindowManagerOptions {
   onResetLayout?: (wm: XWindowManager) => void;
   contextMenu?: boolean | ContextMenuBuilder;
   showPopOutButton?: boolean;
+  workspaces?: WorkspaceConfig;
+  shortcuts?: boolean | ShortcutConfig;
+  tilingMode?: TilingMode;
+  masterRatio?: number;
+  tilingGap?: number;
 }
 
 export interface MountDesktopOptions
@@ -276,6 +338,18 @@ export interface MountContext<TProps = unknown, TState = unknown> {
   popOut(options?: PopOutOptions): Promise<Window>;
   redock(): boolean;
   isPoppedOut(): boolean;
+  moveToWorkspace(index: number): boolean;
+  setSticky(sticky: boolean): boolean;
+  setShaded(shaded: boolean): boolean;
+  toggleShade(): boolean;
+  setAlwaysOnTop(enabled: boolean): boolean;
+  setFloating(floating: boolean): boolean;
+  sendWindowMessage(type: string, payload?: unknown): boolean;
+  sendMessage(type: string, payload?: unknown): boolean;
+  attachIframeBridge(
+    iframeEl: HTMLIFrameElement,
+    options?: IframeBridgeOptions
+  ): () => void;
   bindTelemetry<T = unknown>(
     key: string,
     element: Element,
@@ -327,6 +401,11 @@ export interface AppDefinition<TProps = unknown, TState = unknown> {
   minimizable?: boolean;
   maximizable?: boolean;
   popOutable?: boolean;
+  sticky?: boolean;
+  alwaysOnTop?: boolean;
+  frameless?: boolean;
+  floating?: boolean;
+  allowIframeAtoms?: boolean;
   defaultAtoms?: Record<string, unknown>;
   serializeState?: (
     body: HTMLElement,
@@ -368,6 +447,13 @@ export interface OpenWindowOverrides<TProps = unknown, TState = unknown>
   savedState?: TState;
   atoms?: Record<string, unknown>;
   persistedAtomKeys?: string[];
+  workspace?: number;
+  sticky?: boolean;
+  shaded?: boolean;
+  alwaysOnTop?: boolean;
+  transientFor?: string | null;
+  frameless?: boolean;
+  floating?: boolean;
 }
 
 export interface WindowHandle {
@@ -414,9 +500,43 @@ export interface WindowHandle {
   popOut(options?: PopOutOptions): Promise<Window>;
   redock(): boolean;
   isPoppedOut(): boolean;
+  moveToWorkspace(index: number): boolean;
+  setSticky(sticky: boolean): boolean;
+  setShaded(shaded: boolean): boolean;
+  toggleShade(): boolean;
+  setAlwaysOnTop(enabled: boolean): boolean;
+  setFloating(floating: boolean): boolean;
+  sendWindowMessage(type: string, payload?: unknown): boolean;
+  sendMessage(type: string, payload?: unknown): boolean;
+  attachIframeBridge(
+    iframeEl: HTMLIFrameElement,
+    options?: IframeBridgeOptions
+  ): () => void;
 }
 
-export interface SavedWindowEntry extends WindowState {
+export interface SavedWindowEntry
+  extends Partial<
+      Pick<
+        WindowState,
+        | 'workspace'
+        | 'sticky'
+        | 'shaded'
+        | 'alwaysOnTop'
+        | 'transientFor'
+        | 'frameless'
+        | 'floating'
+      >
+    >,
+    Omit<
+      WindowState,
+      | 'workspace'
+      | 'sticky'
+      | 'shaded'
+      | 'alwaysOnTop'
+      | 'transientFor'
+      | 'frameless'
+      | 'floating'
+    > {
   savedState?: unknown;
   atoms?: Record<string, unknown>;
   persistedAtomKeys?: string[];
@@ -424,6 +544,11 @@ export interface SavedWindowEntry extends WindowState {
 
 export interface LayoutPayload {
   version: number;
+  activeWorkspace?: number;
+  workspaceCount?: number;
+  tilingMode?: TilingMode;
+  masterRatio?: number;
+  tilingGap?: number;
   windows: SavedWindowEntry[];
   appRects?: Record<string, WindowRect & { mode?: 'normal' | 'maximized' }>;
 }
@@ -440,6 +565,13 @@ export interface DesktopSnapshotWindow {
   mode: WindowMode;
   prevMode: 'normal' | 'maximized';
   focused: boolean;
+  workspace: number;
+  sticky: boolean;
+  shaded: boolean;
+  alwaysOnTop: boolean;
+  transientFor: string | null;
+  frameless: boolean;
+  floating: boolean;
   drawerOpen: boolean;
   poppedOut: boolean;
   atoms: Record<string, unknown>;
@@ -457,6 +589,11 @@ export interface DesktopSnapshot {
   desktopIcons: DesktopIconEntry[];
   bounds: { width: number; height: number };
   focusedId: string | null;
+  activeWorkspace: number;
+  workspaceCount: number;
+  tilingMode: TilingMode;
+  masterRatio: number;
+  tilingGap: number;
   apps: AppSummary[];
   webApps: WebAppEntry[];
   windows: DesktopSnapshotWindow[];
@@ -468,6 +605,7 @@ export interface ShellElements {
   workspace: HTMLElement;
   desktopIcons: HTMLElement | null;
   panel: HTMLElement | null;
+  pager: HTMLElement | null;
   taskbar: HTMLElement | null;
   startBtn: HTMLElement | null;
   startMenu: HTMLElement | null;
@@ -505,7 +643,24 @@ export interface XwmEventMap {
   'window:drawer': { winId: string; appId: string; open: boolean };
   'window:popout': { winId: string; appId: string; width: number; height: number };
   'window:redock': { winId: string; appId: string };
+  'workspace:change': { active: number; previous: number; count: number };
+  'window:workspace': {
+    winId: string;
+    appId: string;
+    workspace: number;
+    prevWorkspace: number;
+    sticky: boolean;
+  };
+  'window:shade': { winId: string; appId: string; shaded: boolean };
+  'window:layer': { winId: string; appId: string; alwaysOnTop: boolean };
+  'window:ipc': {
+    winId: string;
+    appId: string;
+    type: string;
+    payload: unknown;
+  };
   'layout:tile': { strategy: TileStrategy | 'cascade'; count: number };
+  'layout:mode': { mode: TilingMode; masterRatio: number; gap: number };
   'layout:save': { storageKey: string; count: number };
   'layout:restore': { restored: boolean; count: number };
   'telemetry:update': { key: string; value: unknown };
@@ -595,7 +750,39 @@ export declare class XWindowManager extends EventTarget {
   redock(winId: string): boolean;
   getDisplays(): Promise<DisplayInfo[]>;
 
-  tileWindows(strategy?: TileStrategy): void;
+  setWorkspaceCount(count: number): void;
+  getWorkspaceCount(): number;
+  getActiveWorkspace(): number;
+  switchWorkspace(index: number): boolean;
+  moveWindowToWorkspace(winId: string, index: number): boolean;
+  setWindowSticky(winId: string, sticky: boolean): boolean;
+
+  setShaded(winId: string, shaded: boolean): boolean;
+  toggleShade(winId: string): boolean;
+  setAlwaysOnTop(winId: string, enabled: boolean): boolean;
+  getTransientChildren(parentWinId: string): string[];
+
+  registerShortcut(
+    combo: string,
+    handler: ShortcutHandler,
+    options?: ShortcutOptions
+  ): () => void;
+  unregisterShortcut(combo: string, handler?: ShortcutHandler): boolean;
+  getShortcuts(): ShortcutSummary[];
+
+  attachIframeBridge(
+    winId: string,
+    iframeEl: HTMLIFrameElement,
+    options?: IframeBridgeOptions
+  ): () => void;
+  sendWindowMessage(winId: string, type: string, payload?: unknown): boolean;
+
+  setTilingMode(mode: TilingMode): void;
+  getTilingMode(): TilingMode;
+  setMasterRatio(ratio: number): void;
+  setWindowFloating(winId: string, floating: boolean): boolean;
+
+  tileWindows(strategy?: TileStrategy, options?: TileOptions): void;
   cascadeWindows(step?: number): void;
   minimizeAll(): void;
   closeAll(options?: { force?: boolean }): void;

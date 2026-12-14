@@ -46,7 +46,7 @@ test('createDesktop / XWindowManager.mount creates zero-boilerplate shell cleanl
   });
 
   try {
-    assert.equal(XWM_VERSION, '1.1.0');
+    assert.equal(XWM_VERSION, '2.0.0');
     assert.equal(STORAGE_VERSION, 1);
 
     const els = wm.getElements();
@@ -1820,6 +1820,506 @@ test('V2 Module D: registerWebApp preserves navigated activeUrl across popOut an
       iframe.getAttribute('src'),
       '/__xwm_proxy/frame?url=https%3A%2F%2Fexample.com%2Fpage-2'
     );
+    wm.destroy();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V3 Module A: Virtual workspaces, pager occupancy, sticky windows, taskbar filter, and layout reload', () => {
+  const storage = createMemoryStorage();
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      storage,
+      storageKey: 'v3_workspaces_test',
+      saveDebounceMs: 0,
+      workspaces: { count: 4, labels: ['DEV', 'OPS', 'LOG', 'NET'], showPager: true, filterTaskbar: true },
+    },
+  });
+
+  try {
+    const els = wm.getElements();
+    assert.ok(els.pager);
+    assert.equal(els.panel.hasAttribute('data-xwm-has-pager'), true);
+    assert.equal(wm.getWorkspaceCount(), 4);
+    assert.equal(wm.getActiveWorkspace(), 0);
+    assert.equal(els.pager.querySelectorAll('[data-xwm-ws-btn]').length, 4);
+
+    wm.registerApp({ id: 'a', title: 'App A', singleton: false });
+    wm.registerApp({ id: 's', title: 'Sticky HUD', sticky: true });
+
+    const w0 = wm.open('a');
+    const w1 = wm.open('a', { workspace: 1 });
+    const stickyWin = wm.open('s');
+
+    // Workspace 0 active: w0 & sticky visible; w1 non-destructively hidden via attribute + taskbar filtered
+    assert.equal('xwmWsHidden' in w0.el.dataset, false);
+    assert.equal('xwmWsHidden' in w1.el.dataset, true);
+    assert.equal('xwmWsHidden' in stickyWin.el.dataset, false);
+    assert.equal(
+      els.taskbar.querySelector(`[data-xwm-task="${w1.winId}"]`).hidden,
+      true
+    );
+    assert.equal(
+      els.pager.querySelector('[data-xwm-ws-btn="1"]').dataset.hasWindows,
+      'true'
+    );
+    assert.equal(
+      els.pager.querySelector('[data-xwm-ws-btn="2"]').dataset.hasWindows,
+      undefined
+    );
+
+    const wsEvents = [];
+    wm.on('workspace:change', (ev) => wsEvents.push(ev.detail));
+    assert.equal(wm.switchWorkspace(1), true);
+    assert.equal(wm.getActiveWorkspace(), 1);
+    assert.deepEqual(wsEvents[0], { active: 1, previous: 0, count: 4 });
+    assert.equal('xwmWsHidden' in w0.el.dataset, true);
+    assert.equal('xwmWsHidden' in w1.el.dataset, false);
+    assert.equal('xwmWsHidden' in stickyWin.el.dataset, false);
+    assert.equal(
+      els.taskbar.querySelector(`[data-xwm-task="${w1.winId}"]`).hidden,
+      false
+    );
+    assert.equal(
+      els.pager.querySelector('[data-xwm-ws-btn="1"]').getAttribute('aria-selected'),
+      'true'
+    );
+
+    // Move w1 to workspace 2 and verify snapshot + persistence
+    assert.equal(w1.moveToWorkspace(2), true);
+    assert.equal('xwmWsHidden' in w1.el.dataset, true);
+    assert.equal(wm.switchWorkspace(2), true);
+    assert.equal('xwmWsHidden' in w1.el.dataset, false);
+
+    // Shrinking workspaceCount moves windows from removed workspace cleanly to last valid workspace
+    wm.setWorkspaceCount(2);
+    assert.equal(wm.getWorkspaceCount(), 2);
+    assert.equal(wm.getActiveWorkspace(), 1);
+    assert.equal(w1.state.workspace, 1);
+    assert.equal(stickyWin.setSticky(false), true);
+    assert.equal(stickyWin.state.sticky, false);
+
+    wm.saveLayout({ immediate: true });
+    wm.destroy();
+
+    const env2 = installDomGlobals();
+    try {
+      const wm2 = createDesktop(env2.document.body, {
+        storage,
+        storageKey: 'v3_workspaces_test',
+        saveDebounceMs: 0,
+      });
+      wm2.registerApp({ id: 'a', title: 'App A', singleton: false });
+      wm2.registerApp({ id: 's', title: 'Sticky HUD', sticky: false });
+      assert.equal(wm2.restoreLayout(), true);
+      assert.equal(wm2.getWorkspaceCount(), 2);
+      assert.equal(wm2.getActiveWorkspace(), 1);
+      const snap = wm2.getSnapshot();
+      assert.equal(snap.windows.find((w) => w.id === w1.winId).workspace, 1);
+      wm2.destroy();
+    } finally {
+      env2.cleanup();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V3 Module B: EWMH shading, alwaysOnTop z-band isolation, transientFor hierarchy cascade, and frameless CSD custom drag', () => {
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      workspaces: { count: 3, showPager: true },
+    },
+  });
+
+  try {
+    wm.registerApp({ id: 'editor', title: 'Editor' });
+    wm.registerApp({ id: 'overlay', title: 'Overlay', alwaysOnTop: true });
+    wm.registerApp({ id: 'dialog', title: 'Modal Dialog' });
+    wm.registerApp({
+      id: 'csd',
+      title: 'CSD Utility',
+      frameless: true,
+      defaultRect: { x: 50, y: 50, w: 300, h: 200 },
+      onMount(body) {
+        const dragStrip = env.document.createElement('div');
+        dragStrip.dataset.xwmCustomDrag = '';
+        dragStrip.textContent = 'DRAG';
+        body.appendChild(dragStrip);
+      },
+    });
+
+    // 1. Shading (API + middle-click + unshade-on-maximize)
+    const ed = wm.open('editor');
+    assert.equal(ed.toggleShade(), true);
+    assert.equal(ed.el.dataset.shaded, 'true');
+    ed.header.dispatchEvent(
+      new env.MockEvent('auxclick', { button: 1, bubbles: true })
+    );
+    assert.equal(ed.state.shaded, false);
+    assert.equal(ed.el.dataset.shaded, undefined);
+    ed.setShaded(true);
+    ed.maximize();
+    assert.equal(ed.state.shaded, false);
+    ed.restore();
+
+    // 2. Always-On-Top z-band (1000..1899) always stays above normal (10..999)
+    const ov = wm.open('overlay');
+    assert.equal(ov.el.dataset.alwaysOnTop, 'true');
+    assert.ok(ov.state.zIndex >= 1000);
+    wm.focus(ed.winId);
+    assert.ok(ed.state.zIndex >= 10 && ed.state.zIndex < 1000);
+    assert.ok(ov.state.zIndex > ed.state.zIndex);
+
+    // 3. transientFor hierarchy: stacking, minimize/restore, workspace move, and cascading cancelable close
+    const dlg = wm.open('dialog', { transientFor: ed.winId });
+    assert.deepEqual(wm.getTransientChildren(ed.winId), [dlg.winId]);
+    assert.ok(dlg.state.zIndex > ed.state.zIndex);
+
+    wm.focus(ed.winId);
+    assert.ok(dlg.state.zIndex > ed.state.zIndex);
+
+    ed.minimize();
+    assert.equal(dlg.state.mode, 'minimized');
+    ed.restore();
+    assert.equal(dlg.state.mode, 'normal');
+
+    assert.equal(ed.moveToWorkspace(2), true);
+    assert.equal(dlg.state.workspace, 2);
+
+    // Cancelable child beforeClose vetoes parent non-forced close
+    let blockChild = true;
+    const dlgWinObj = wm.getWindow(dlg.winId);
+    assert.ok(dlgWinObj);
+    const prevCheck = wm.on('window:beforeclose', (ev) => {
+      if (blockChild && ev.detail.winId === dlg.winId) {
+        ev.preventDefault();
+      }
+    });
+    assert.equal(wm.close(ed.winId), false);
+    assert.ok(wm.getWindow(ed.winId));
+    assert.ok(wm.getWindow(dlg.winId));
+
+    blockChild = false;
+    prevCheck();
+    assert.equal(wm.close(ed.winId), true);
+    assert.equal(wm.getWindow(dlg.winId), null);
+    assert.equal(wm.getWindow(ed.winId), null);
+
+    // 4. Frameless CSD + [data-xwm-custom-drag] pointer-capture RAF drag + _MOTIF_WM_HINTS toggle
+    const csd = wm.open('csd', { x: 50, y: 50 });
+    assert.equal(csd.el.dataset.frameless, 'true');
+    const strip = csd.body.querySelector('[data-xwm-custom-drag]');
+    strip.dispatchEvent(
+      new env.MockEvent('pointerdown', {
+        button: 0,
+        pointerId: 9,
+        clientX: 60,
+        clientY: 60,
+        bubbles: true,
+      })
+    );
+    strip.dispatchEvent(
+      new env.MockEvent('pointermove', {
+        pointerId: 9,
+        buttons: 1,
+        clientX: 160,
+        clientY: 110,
+      })
+    );
+    env.flushRAF();
+    strip.dispatchEvent(
+      new env.MockEvent('pointerup', {
+        pointerId: 9,
+        clientX: 160,
+        clientY: 110,
+      })
+    );
+    assert.deepEqual(csd.getRect(), { x: 150, y: 100, w: 300, h: 200 });
+
+    const ed2 = wm.open('editor');
+    assert.equal(ed2.state.frameless, false);
+    ed2.setAtom('_MOTIF_WM_HINTS', { decorations: false });
+    assert.equal(ed2.el.dataset.frameless, 'true');
+    ed2.deleteAtom('_MOTIF_WM_HINTS');
+    assert.equal(ed2.el.dataset.frameless, undefined);
+
+    wm.destroy();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V3 Module C & D: Global shortcuts, input guards, Alt+Tab MRU HUD, and MessageChannel iframe IPC', async () => {
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      workspaces: { count: 3 },
+      proxyUrl: '/__xwm_proxy',
+    },
+  });
+
+  const extraPorts = [];
+  try {
+    wm.registerApp({ id: 'first', title: 'First Win' });
+    wm.registerApp({ id: 'second', title: 'Second Win' });
+    wm.registerApp({ id: 'iframe-restricted', title: 'Restricted Frame', singleton: false });
+    wm.registerApp({
+      id: 'iframe-trusted',
+      title: 'Trusted Frame',
+      allowIframeAtoms: true,
+    });
+
+    const w1 = wm.open('first');
+    const w2 = wm.open('second');
+    // MRU is [second, first]
+
+    // Custom shortcut normalization & input element guard
+    const calls = [];
+    const offK = wm.registerShortcut('ctrl + k', (_ev, ctx) => {
+      calls.push({ combo: ctx.combo, fromIframe: ctx.fromIframe });
+    });
+    const offInputK = wm.registerShortcut(
+      'Ctrl+Shift+P',
+      (_ev, ctx) => calls.push({ combo: ctx.combo, inPalette: true }),
+      { allowInInputs: true }
+    );
+
+    const inputEl = env.document.createElement('input');
+    env.document.body.appendChild(inputEl);
+
+    // Ctrl+K inside <input> is skipped
+    inputEl.dispatchEvent(
+      new env.MockEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
+    );
+    assert.equal(calls.length, 0);
+
+    // Ctrl+Shift+P with allowInInputs: true runs even inside <input>
+    inputEl.dispatchEvent(
+      new env.MockEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].combo, 'Ctrl+Shift+P');
+
+    // Alt+Tab while holding Alt opens .xwm-switcher HUD and commits MRU focus on Alt keyup
+    env.document.dispatchEvent(
+      new env.MockEvent('keydown', { key: 'Tab', altKey: true, bubbles: true, cancelable: true })
+    );
+    const hud = wm.getElements().root.querySelector('[data-xwm-switcher]');
+    assert.ok(hud);
+    assert.equal(
+      hud.querySelector('.is-selected').dataset.xwmSwitcherWin,
+      w1.winId
+    );
+
+    env.document.dispatchEvent(
+      new env.MockEvent('keyup', { key: 'Alt', altKey: false, bubbles: true, cancelable: true })
+    );
+    assert.equal(wm.getElements().root.querySelector('[data-xwm-switcher]'), null);
+    assert.equal(wm.getSnapshot().focusedId, w1.winId);
+
+    // Shifted Digit code resolves Alt+Shift+2 cleanly regardless of key='@'
+    env.document.dispatchEvent(
+      new env.MockEvent('keydown', {
+        key: '@',
+        code: 'Digit2',
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    assert.equal(w1.state.workspace, 1);
+    wm.switchWorkspace(0);
+
+    // MessageChannel IPC Bridge on iframe
+    const restrictedWin = wm.open('iframe-restricted');
+    const trustedWin = wm.open('iframe-trusted');
+    const ipcEvents = [];
+    wm.on('window:ipc', (ev) => ipcEvents.push(ev.detail));
+
+    let capturedInit = null;
+    let port2 = null;
+    const iframe = env.document.createElement('iframe');
+    iframe.contentWindow = {
+      postMessage(msg, _origin, transfer) {
+        capturedInit = msg;
+        if (transfer && transfer[0]) {
+          port2 = transfer[0];
+          extraPorts.push(port2);
+        }
+      },
+    };
+    restrictedWin.body.appendChild(iframe);
+    const detach = restrictedWin.attachIframeBridge(iframe);
+
+    iframe.dispatchEvent(new env.MockEvent('load'));
+    assert.ok(port2);
+    assert.equal(capturedInit.type, 'xwm:ipc-init');
+    assert.equal(capturedInit.winId, restrictedWin.winId);
+    assert.equal(capturedInit.shortcuts.includes('Ctrl+K'), true);
+
+    // Dynamic shortcut registration broadcasts xwm:shortcuts-sync over port1 -> port2
+    const portMessages = [];
+    port2.onmessage = (ev) => portMessages.push(ev.data);
+    port2.start?.();
+    const offL = wm.registerShortcut('Ctrl+L', () => {});
+    restrictedWin.sendWindowMessage('host:ping', { ok: true });
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(
+      portMessages.some((m) => m.type === 'xwm:shortcuts-sync'),
+      true
+    );
+    assert.equal(
+      portMessages.some((m) => m.type === 'host:ping' && m.payload.ok === true),
+      true
+    );
+
+    // Frame sends xwm:title, xwm:focus, xwm:key (Ctrl+K), rejected xwm:atom, and xwm:frame-error
+    wm.focus(w2.winId);
+    port2.postMessage({ type: 'xwm:focus' });
+    port2.postMessage({ type: 'xwm:title', title: 'Frame Renamed' });
+    port2.postMessage({ type: 'xwm:key', combo: 'Ctrl+K', inInput: false });
+    port2.postMessage({ type: 'xwm:atom', key: 'hack', value: 'blocked' });
+    port2.postMessage({ type: 'xwm:frame-error', message: 'Boom', lineno: 7 });
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(wm.getSnapshot().focusedId, restrictedWin.winId);
+    assert.equal(restrictedWin.state.title, 'Frame Renamed');
+    assert.equal(calls[calls.length - 1].combo, 'Ctrl+K');
+    assert.equal(calls[calls.length - 1].fromIframe, true);
+    assert.equal(restrictedWin.hasAtom('hack'), false);
+    assert.equal(
+      ipcEvents.some((e) => e.type === 'xwm:frame-error' && e.winId === restrictedWin.winId),
+      true
+    );
+
+    // Trusted app with allowIframeAtoms: true permits xwm:atom
+    let trustedPort = null;
+    const trustedFrame = env.document.createElement('iframe');
+    trustedFrame.contentWindow = {
+      postMessage(_msg, _origin, transfer) {
+        if (transfer && transfer[0]) {
+          trustedPort = transfer[0];
+          extraPorts.push(trustedPort);
+        }
+      },
+    };
+    trustedWin.body.appendChild(trustedFrame);
+    trustedWin.attachIframeBridge(trustedFrame);
+    trustedFrame.dispatchEvent(new env.MockEvent('load'));
+    trustedPort.postMessage({ type: 'xwm:atom', key: '_XWM_PERSIST_ok', value: 'yes' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(trustedWin.getAtom('_XWM_PERSIST_ok'), 'yes');
+
+    offL();
+    offK();
+    offInputK();
+    detach();
+    wm.destroy();
+  } finally {
+    for (const p of extraPorts) {
+      try {
+        p.close?.();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    env.cleanup();
+  }
+});
+
+test('V3 Module E & Backward Compatibility: Master-Stack/BSP math, gap gutters, auto-tile, floating exemption, and v1.0.0/v1.1.0 restore', () => {
+  const { wm, env } = createMountedDesktop({
+    workspaceWidth: 1000,
+    workspaceHeight: 700,
+    desktopOpts: {
+      saveDebounceMs: 0,
+    },
+  });
+
+  try {
+    wm.registerApp({
+      id: 'pane',
+      title: 'Pane',
+      singleton: false,
+      minWidth: 120,
+      minHeight: 80,
+    });
+    wm.registerApp({
+      id: 'util',
+      title: 'Utility',
+      floating: true,
+      defaultRect: { x: 20, y: 20, w: 280, h: 180 },
+    });
+
+    const p1 = wm.open('pane');
+    const p2 = wm.open('pane');
+    const p3 = wm.open('pane');
+
+    // Focus p1 so Master-Stack puts p1 on left at 0.6 ratio
+    wm.focus(p1.winId);
+    wm.tileWindows('master-stack', { masterRatio: 0.6, gap: 10 });
+
+    const r1 = p1.getRect();
+    const r2 = p2.getRect();
+    const r3 = p3.getRect();
+
+    // Verify exact gap geometry & non-overlapping coverage:
+    // usableW = 1000 - 20 = 980; innerW = 980 - 10 = 970; masterW = floor(970 * 0.6) = 582; stackW = 388
+    assert.deepEqual(r1, { x: 10, y: 10, w: 582, h: 680 });
+    assert.equal(r2.x, 602);
+    assert.equal(r2.w, 388);
+    assert.equal(r3.x, 602);
+    assert.equal(r3.w, 388);
+    assert.equal(r2.y, 10);
+    assert.equal(r3.y, r2.y + r2.h + 10);
+    assert.equal(r3.y + r3.h, 690);
+
+    // BSP tiling across 3 windows covers full 1000x700 workspace with zero overlap
+    wm.tileWindows('bsp', { gap: 0 });
+    const bRects = [p1.getRect(), p2.getRect(), p3.getRect()];
+    assert.deepEqual(bRects[0], { x: 0, y: 0, w: 500, h: 700 });
+    assert.deepEqual(bRects[1], { x: 500, y: 0, w: 500, h: 350 });
+    assert.deepEqual(bRects[2], { x: 500, y: 350, w: 500, h: 350 });
+
+    // Dynamic auto-tile retiles on open/close while keeping floating windows untouched
+    const util = wm.open('util');
+    const utilBefore = util.getRect();
+    wm.setTilingMode('master-stack');
+    wm.setMasterRatio(0.5);
+    assert.deepEqual(util.getRect(), utilBefore);
+    assert.equal(p1.getRect().w + p2.getRect().w, 1000);
+
+    // v1.0.0 / v1.1.0 payload backward compatibility in importLayout()
+    wm.setTilingMode('floating');
+    const legacyV1Payload = {
+      version: 1,
+      windows: [
+        {
+          id: 'pane_legacy',
+          appId: 'pane',
+          title: 'Legacy V1 Window',
+          x: 40,
+          y: 50,
+          w: 400,
+          h: 250,
+          zIndex: 12,
+          mode: 'normal',
+          prevMode: 'normal',
+          restoreRect: { x: 40, y: 50, w: 400, h: 250 },
+        },
+      ],
+    };
+    assert.equal(wm.importLayout(legacyV1Payload), true);
+    const restored = wm.getWindow('pane_legacy');
+    assert.ok(restored);
+    assert.equal(restored.state.workspace, 0);
+    assert.equal(restored.state.sticky, false);
+    assert.equal(restored.state.shaded, false);
+    assert.equal(restored.state.alwaysOnTop, false);
+
     wm.destroy();
   } finally {
     env.cleanup();

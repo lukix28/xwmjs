@@ -3,7 +3,7 @@
 
 ## 1. Inclusion Paths
 - **Direct file copy / local ESM:** `<link rel="stylesheet" href="./xwm.css" />` + `import { createDesktop, XWindowManager } from './xwm.js';`
-- **CDN (jsDelivr):** `https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.css` + `https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.js`
+- **CDN (jsDelivr):** `https://cdn.jsdelivr.net/npm/xwmjs@2.0.0/xwm.css` + `https://cdn.jsdelivr.net/npm/xwmjs@2.0.0/xwm.js`
 - **Package / Bundler:** `import { createDesktop, XWindowManager } from 'xwmjs';` + `import 'xwmjs/css';`
 - **TypeScript:** Types ship automatically via `./xwm.d.ts` (`exports["."].types`).
 
@@ -16,35 +16,38 @@
 6. **Clean CSS cascade.** Library CSS lives inside `@layer xwm`. Use `@container xwm-window (min-width: ...)` inside app CSS to adapt to window width without JS resize observers.
 
 ## 3. Public Exports & Core Signatures (`xwm.js`)
-- `XWM_VERSION`: `'1.1.0'`
+- `XWM_VERSION`: `'2.0.0'`
 - `STORAGE_VERSION`: `1`
 - `XWM_THEMES`: `['dark', 'light', 'high-contrast']`
 - `XWM_DESIGNS`: `['industrial', 'classic', 'minimal', 'terminal', 'fluent', 'macos', 'retro-cde', 'nyancat']`
 - `SYSTEM_APP_IDS`: `{ SETTINGS: 'xwm:settings', APP_MANAGER: 'xwm:app-manager' }`
 - `createDesktop(target?, options?)` / `XWindowManager.mount(target?, options?) -> XWindowManager`
   - `target`: `HTMLElement | string` (defaults to `document.body`)
-  - `options`: `{ theme?: ThemeName, design?: DesignName, panelPosition?: 'bottom'|'top', fullscreen?: boolean, systemApps?: boolean|{ settings?, appManager? }, desktopIcons?: boolean|{ show?, includeSystem?, arrange?, cellWidth?, cellHeight? }, desktopBackground?: { color?, image?, fit? }, proxyUrl?: string|null, showTrayMenu?: boolean, showClock?: boolean, clockFormat?: '24h'|'12h', showPopOutButton?: boolean, defaultApps?: string[], onResetLayout?: (wm) => void, contextMenu?: boolean|ContextMenuBuilder, storageKey?: string, storage?: StorageAdapter|null, startLabel?: string, showStartButton?: boolean, showTaskbar?: boolean, showTray?: boolean, trayBadges?: Array<{ label?, telemetryKey, initialValue?, format? }>, trayActions?: Array<{ id?, label, title?, onClick?: (wm, ev) => void }>, minWidth?, minHeight?, cascadeOffset?, keyboardStep?, saveDebounceMs? }`
+  - `options`: `{ theme?, design?, panelPosition?, fullscreen?, systemApps?, desktopIcons?, desktopBackground?, proxyUrl?, showTrayMenu?, showClock?, clockFormat?, showPopOutButton?, workspaces?: number|{ count?, labels?, showPager?, filterTaskbar? }, shortcuts?: boolean|{ enabled?, closeShortcut? }, tilingMode?: 'floating'|'grid'|'master-stack'|'bsp', masterRatio?, tilingGap?, defaultApps?, onResetLayout?, contextMenu?, storageKey?, storage?, startLabel?, showStartButton?, showTaskbar?, showTray?, trayBadges?, trayActions?, minWidth?, minHeight?, cascadeOffset?, keyboardStep?, saveDebounceMs? }`
 - `new XWindowManager(config)` (Bring-Your-Own-DOM mode: `{ root?, workspace, panel?, taskbar?, startBtn?, startMenu?, tray?, announcer?, ...options }`)
 - **App Registry:** `registerApp(appDef): this`, `unregisterApp(appId, { closeOpen? }): boolean`, `getApps({ includeSystem? })`
-  - `appDef`: `{ id, title, category?, icon?, system?, url?, defaultRect?: { x?, y?, w?, h? }, minWidth?, minHeight?, maxWidth?, maxHeight?, singleton?: boolean, resizable?: boolean, draggable?: boolean, closable?: boolean, minimizable?: boolean, maximizable?: boolean, popOutable?: boolean, defaultAtoms?: Record<string, unknown>, serializeState?: (body, ctx) => unknown, onMount?: (body, ctx) => void | (() => void), onResize?, onFocus?, onBlur?, onBeforeClose?, onDestroy? }`
+  - `appDef`: `{ id, title, category?, icon?, system?, url?, defaultRect?, minWidth?, minHeight?, maxWidth?, maxHeight?, singleton?, resizable?, draggable?, closable?, minimizable?, maximizable?, popOutable?, sticky?, alwaysOnTop?, frameless?, floating?, allowIframeAtoms?, defaultAtoms?, serializeState?, onMount?, onResize?, onFocus?, onBlur?, onBeforeClose?, onDestroy? }`
 - **Web Apps & Proxy:** `await addWebApp({ url, title?, category?, icon?, useProxy?, open?, defaultRect? }): Promise<WebAppEntry>`, `registerWebApp(def)`, `removeWebApp(appId)`, `getWebApps()`, `setProxyUrl(url)`, `getProxyUrl()`
 - **Desktop Icons & Backgrounds:** `arrangeDesktopIcons(strategy?: 'column'|'row')`, `setDesktopIconsVisible(visible)`, `getDesktopIconsVisible()`, `setDesktopIconPinned(appId, pinned)`, `isDesktopIconPinned(appId)`, `setDesktopIconPosition(appId, { x, y })`, `getDesktopIcons()`, `setDesktopBackground({ color?, image?, fit? })`, `resetDesktopBackground()`, `getDesktopBackground()`
 - **Design & Appearance:** `setDesign(design)`, `getDesign()`, `setTheme(theme)`, `getTheme()`, `setPanelPosition('bottom'|'top')`, `getPanelPosition()`, `getAvailableDesigns()`, `getAvailableThemes()`
 - **Window Operations:** `open(appId, overrides?): WindowHandle`, `close(winId, { force? }): boolean`, `focus(winId): boolean`, `setMode(winId, 'normal'|'minimized'|'maximized')`, `toggleMinimize(winId)`, `toggleMaximize(winId)`, `setTitle(winId, title)`, `setRect(winId, partialRect)`, `getRect(winId)`, `getWindow(winId)`, `snapWindow(winId, zone)`
-  - `overrides`: `{ id?, title?, x?, y?, w?, h?, mode?, prevMode?, restoreRect?, props?, savedState?, atoms?, persistedAtomKeys? }`
+  - `overrides`: `{ id?, title?, x?, y?, w?, h?, mode?, prevMode?, restoreRect?, props?, savedState?, atoms?, persistedAtomKeys?, workspace?, sticky?, shaded?, alwaysOnTop?, transientFor?, frameless?, floating? }`
   - `zone`: `'left'|'right'|'top'|'bottom'|'top-left'|'top-right'|'bottom-left'|'bottom-right'|'center'|'maximize'`
-- **V2 Host Plugin Primitives (Atoms, Titlebar Slots, Chrome Drawer):**
-  - `setAtom(winId, key, value, { persist? }): boolean`, `getAtom(winId, key)`, `hasAtom(winId, key)`, `deleteAtom(winId, key)`, `getAtoms(winId)` (keys starting with `_XWM_PERSIST_` or `{ persist: true }` serialize in `exportLayout()` / `importLayout()`)
-  - `mountTitlebarSlot(winId, slotId, renderFn): () => void`, `unmountTitlebarSlot(winId, slotId): boolean`
-  - `setWindowDrawer(winId, nodeOrNull, { open? }): boolean`, `toggleWindowDrawer(winId, forceOpen?): boolean`, `isWindowDrawerOpen(winId): boolean`
-  - Bound equivalents exist on both `ctx` and `WindowHandle` (without `winId`).
-- **Document PiP Pop-Out & Multi-Display Introspection:**
-  - `canPopOut(): boolean`, `await popOut(winId, { width?, height?, disallowReturnToOpener? }): Promise<Window>`, `redock(winId): boolean`, `isPoppedOut(winId): boolean`, `await getDisplays(): Promise<DisplayInfo[]>`
-- **Layouts:** `tileWindows(strategy?: 'grid'|'horizontal'|'vertical')`, `cascadeWindows(step?: number)`, `minimizeAll()`, `closeAll({ force? })`
-- **O(1) Telemetry:** `bindTelemetry(key, el, { format? }): () => void`, `pushTelemetry(key, val)`, `pushTelemetryBatch(record)`, `getTelemetry(key)`
-- **Persistence & State:** `exportLayout()`, `saveLayout({ immediate? })`, `importLayout(payload, fallbackAppIds?)`, `restoreLayout(fallbackAppIds?)`, `resetLayout(defaultAppIds?)`
-- **Theming, Menus, Events & Inspection:** `openContextMenu({ x, y, kind?, winId?, items? })`, `closeContextMenu()`, `getSnapshot()`, `getElements()`, `on(eventName, fn, opts): () => void`, `announce(msg)`, `destroy({ removeDom? })` (`Ctrl + Right-Click` always preserves the native browser context menu; right-clicks inside `.xwm-body` and `.xwm-drawer` are never intercepted)
-- **Events (`CustomEvent.detail`):** `'app:register'`, `'app:unregister'`, `'window:open'`, `'window:beforeclose'` (cancelable), `'window:close'`, `'window:focus'`, `'window:blur'`, `'window:move'`, `'window:resize'`, `'window:mode'`, `'window:atom'`, `'window:drawer'`, `'window:popout'`, `'window:redock'`, `'layout:tile'`, `'layout:save'`, `'layout:restore'`, `'telemetry:update'`, `'theme:change'`, `'design:change'`, `'panel:change'`, `'proxy:change'`, `'webapp:add'`, `'webapp:remove'`, `'icons:change'`, `'background:change'`, `'contextmenu:open'`, `'destroy'`
+- **V3 Workspaces & EWMH States:**
+  - `setWorkspaceCount(count)`, `getWorkspaceCount()`, `getActiveWorkspace()`, `switchWorkspace(index): boolean`, `moveWindowToWorkspace(winId, index): boolean`, `setWindowSticky(winId, sticky): boolean`
+  - `setShaded(winId, shaded): boolean`, `toggleShade(winId): boolean`, `setAlwaysOnTop(winId, enabled): boolean`, `getTransientChildren(parentWinId): string[]`
+  - Frameless CSD: `frameless: true` or `_MOTIF_WM_HINTS: { decorations: false }` hides titlebar; `[data-xwm-custom-drag]` inside `.xwm-body` initiates RAF window drag.
+- **V3 Global Shortcuts (`XGrabKey`) & `MessageChannel` Frame IPC:**
+  - `registerShortcut(combo, handler, { allowInInputs?, description?, priority? }): () => void`, `unregisterShortcut(combo, handler?): boolean`, `getShortcuts()`
+  - Defaults: `Alt+Tab` / `Alt+Shift+Tab` (MRU `.xwm-switcher` HUD at `z-index: 3200`), `Alt+ArrowLeft/Right/Up/Down`, `Alt+1..9`, `Alt+Shift+1..9`.
+  - `attachIframeBridge(winId, iframeEl, { allowIframeAtoms?, syncTitle?, onNavigate?, onMessage? }): () => void`, `sendWindowMessage(winId, type, payload): boolean`
+- **V2 Host Plugin Primitives (Atoms, Titlebar Slots, Chrome Drawer) & Document PiP:**
+  - `setAtom`, `getAtom`, `hasAtom`, `deleteAtom`, `getAtoms`, `mountTitlebarSlot`, `unmountTitlebarSlot`, `setWindowDrawer`, `toggleWindowDrawer`, `isWindowDrawerOpen`
+  - `canPopOut()`, `await popOut(winId, opts?)`, `redock(winId)`, `isPoppedOut(winId)`, `await getDisplays()`
+- **Layouts & Auto-Tiling:** `tileWindows(strategy?: 'grid'|'horizontal'|'vertical'|'master-stack'|'bsp', { gap?, masterRatio?, respectFloating? })`, `setTilingMode('floating'|'grid'|'master-stack'|'bsp')`, `getTilingMode()`, `setMasterRatio(ratio)`, `setWindowFloating(winId, bool)`, `cascadeWindows(step?)`, `minimizeAll()`, `closeAll({ force? })`
+- **O(1) Telemetry & Persistence:** `bindTelemetry`, `pushTelemetry`, `pushTelemetryBatch`, `getTelemetry`, `exportLayout()`, `saveLayout`, `importLayout`, `restoreLayout`, `resetLayout`
+- **Theming, Menus, Events & Inspection:** `openContextMenu`, `closeContextMenu`, `getSnapshot()`, `getElements()`, `on(eventName, fn, opts)`, `announce(msg)`, `destroy({ removeDom? })` (`Ctrl + Right-Click` preserves native context menu; right-clicks inside `.xwm-body` and `.xwm-drawer` pass through)
+- **Events (`CustomEvent.detail`):** `'app:register'`, `'app:unregister'`, `'window:open'`, `'window:beforeclose'`, `'window:close'`, `'window:focus'`, `'window:blur'`, `'window:move'`, `'window:resize'`, `'window:mode'`, `'window:atom'`, `'window:drawer'`, `'window:popout'`, `'window:redock'`, `'workspace:change'`, `'window:workspace'`, `'window:shade'`, `'window:layer'`, `'window:ipc'`, `'layout:tile'`, `'layout:mode'`, `'layout:save'`, `'layout:restore'`, `'telemetry:update'`, `'theme:change'`, `'design:change'`, `'panel:change'`, `'proxy:change'`, `'webapp:add'`, `'webapp:remove'`, `'icons:change'`, `'background:change'`, `'contextmenu:open'`, `'destroy'`
 - **Dev/Test Server (`server.js` / `npm run serve`):** Zero-dependency Node HTTP server on `127.0.0.1:8080` exposing wildcard CORS, runtime metrics, & frame proxy routes: `GET /__xwm_proxy/health`, `GET /__xwm_proxy/metrics`, `GET /__xwm_proxy/meta?url=...`, `ALL /__xwm_proxy/frame?url=...`, `ALL /__xwm_proxy/raw?url=...`, and `/__xwm_proxy/https://...`. Local dev/test only.
 
 ## 4. Canonical Copy-Paste Recipes
@@ -131,13 +134,13 @@ win.setWindowDrawer(bar, { open: true });
 ## 5. Deterministic DOM Hooks (`data-xwm-*`) & `getSnapshot()`
 - `[data-xwm-root]` (`data-xwm-theme`, `data-xwm-design`, `data-xwm-fullscreen`, `data-xwm-panel-pos`, `data-xwm-has-bg-color`, `data-xwm-has-bg-image`, `data-xwm-pip`)
 - `[data-xwm-workspace]`, `[data-xwm-desktop-icons]`, `[data-xwm-desktop-icon="<appId>"]`
-- `[data-xwm-panel]`, `[data-xwm-start-btn]`, `[data-xwm-start-menu]`, `[data-xwm-start-apps]`, `[data-xwm-start-system]`, `[data-xwm-taskbar]`, `[data-xwm-tray]`, `[data-xwm-tray-menu-btn]`, `[data-xwm-tray-menu]`, `[data-xwm-tray-clock]`, `[data-xwm-clock-time]`, `[data-xwm-clock-date]`, `[data-xwm-context-menu]`
+- `[data-xwm-panel]`, `[data-xwm-pager]`, `[data-xwm-ws-btn="<index>"]`, `[data-xwm-start-btn]`, `[data-xwm-start-menu]`, `[data-xwm-start-apps]`, `[data-xwm-start-system]`, `[data-xwm-taskbar]`, `[data-xwm-tray]`, `[data-xwm-tray-menu-btn]`, `[data-xwm-tray-menu]`, `[data-xwm-tray-clock]`, `[data-xwm-clock-time]`, `[data-xwm-clock-date]`, `[data-xwm-context-menu]`, `[data-xwm-switcher]`
 - `[data-xwm-start-app="<appId>"]` (default system entries: `xwm:settings`, `xwm:app-manager`)
 - `[data-xwm-design-choice="<design>"]`, `[data-xwm-theme-choice="<theme>"]`, `[data-xwm-panel-choice="bottom|top"]`
 - `[data-xwm-app-manager-form]`, `[data-xwm-web-app-list]`, `[data-xwm-installed-app="<appId>"]`
 - `[data-xwm-bg-color-input]`, `[data-xwm-bg-file-input]`, `[data-xwm-bg-fit]`, `[data-xwm-bg-preview]`, `[data-xwm-bg-status]`, `[data-xwm-icons-toggle]`, `[data-xwm-icons-arrange]`
-- `[data-xwm-window="<winId>"]` (`data-xwm-app="<appId>"`, `data-mode="normal|minimized|maximized"`, `data-popped-out`, `role="dialog"`)
-- `[data-xwm-titlebar-slots="<winId>"]`, `[data-xwm-slot="<slotId>"]`, `[data-xwm-drawer="<winId>"]`, `[data-xwm-popout-placeholder="<winId>"]`
+- `[data-xwm-window="<winId>"]` (`data-xwm-app="<appId>"`, `data-mode="normal|minimized|maximized"`, `data-popped-out`, `data-shaded="true"`, `data-always-on-top="true"`, `data-frameless="true"`, `data-xwm-ws-hidden`, `role="dialog"`)
+- `[data-xwm-titlebar-slots="<winId>"]`, `[data-xwm-slot="<slotId>"]`, `[data-xwm-drawer="<winId>"]`, `[data-xwm-popout-placeholder="<winId>"]`, `[data-xwm-custom-drag]`
 - `[data-xwm-body="<winId>"]`
 - `[data-xwm-act="popout|move|min|max|close"]`, `[data-xwm-resize="n|s|e|w|ne|nw|se|sw"]`
 - `[data-xwm-task="<winId>"]`, `[data-xwm-dock-menu="<winId>"]`, `[data-xwm-announcer]`

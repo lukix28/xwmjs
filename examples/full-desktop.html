@@ -113,6 +113,7 @@
 
     const wm = createDesktop(document.body, {
       storageKey: 'xwm_full_desktop_v2',
+      workspaces: { count: 4, showPager: true },
       defaultApps: ['metrics', 'logs', 'config', 'inspector'],
       trayBadges: [
         { label: 'FPS', telemetryKey: 'js_fps', initialValue: '--' },

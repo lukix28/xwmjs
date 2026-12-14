@@ -13,11 +13,17 @@ import {
   type DesktopIconEntry,
   type DesktopSnapshot,
   type DisplayInfo,
+  type IframeBridgeOptions,
   type LayoutPayload,
   type MountContext,
   type PopOutOptions,
+  type ShortcutConfig,
+  type ShortcutSummary,
+  type TileOptions,
+  type TilingMode,
   type WebAppEntry,
   type WindowHandle,
+  type WorkspaceConfig,
 } from '../xwm.js';
 
 interface EditorProps {
@@ -222,5 +228,57 @@ void drawerOpened;
 void toggledDrawer;
 void drawerState;
 void displaysPromise;
+
+const wsCfg: WorkspaceConfig = { count: 4, showPager: true, filterTaskbar: true };
+const scCfg: ShortcutConfig = { enabled: true, closeShortcut: false };
+const tMode: TilingMode = 'master-stack';
+const tileOpts: TileOptions = { gap: 8, masterRatio: 0.6 };
+const bridgeOpts: IframeBridgeOptions = { allowIframeAtoms: false };
+void wsCfg;
+void scCfg;
+void tMode;
+void bridgeOpts;
+
+wm.setWorkspaceCount(4);
+const wsCount: number = wm.getWorkspaceCount();
+const activeWs: number = wm.getActiveWorkspace();
+wm.switchWorkspace(1);
+handle.moveToWorkspace(2);
+handle.setSticky(true);
+handle.setShaded(true);
+handle.toggleShade();
+handle.setAlwaysOnTop(true);
+const children: string[] = wm.getTransientChildren(handle.winId);
+const offKey = wm.registerShortcut('Ctrl+K', (_ev, ctx) => {
+  void ctx.fromIframe;
+});
+const shortcutsList: ShortcutSummary[] = wm.getShortcuts();
+wm.tileWindows('bsp', tileOpts);
+wm.setTilingMode('master-stack');
+wm.setMasterRatio(0.55);
+handle.setFloating(false);
+const detachIframe = handle.attachIframeBridge(
+  document.createElement('iframe')
+);
+const sent: boolean = handle.sendWindowMessage('ping', { ok: true });
+const offWs = wm.on('workspace:change', (ev) => {
+  void ev.detail.active;
+});
+const offIpc = wm.on('window:ipc', (ev) => {
+  void ev.detail.type;
+});
+const offLayoutMode = wm.on('layout:mode', (ev) => {
+  void ev.detail.mode;
+});
+offKey();
+detachIframe();
+offWs();
+offIpc();
+offLayoutMode();
+void wsCount;
+void activeWs;
+void children;
+void shortcutsList;
+void sent;
 
 wm.destroy({ removeDom: true });

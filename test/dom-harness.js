@@ -547,6 +547,16 @@ class MockElement extends MockNode {
     this.setAttribute('type', String(val));
   }
 
+  get isContentEditable() {
+    const attr = this._attrs.get('contenteditable');
+    return attr === 'true' || attr === '';
+  }
+
+  set isContentEditable(val) {
+    if (val) this.setAttribute('contenteditable', 'true');
+    else this.removeAttribute('contenteditable');
+  }
+
   setAttribute(name, value) {
     this._attrs.set(name, String(value));
   }

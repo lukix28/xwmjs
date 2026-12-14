@@ -1,12 +1,13 @@
 /**
  * xwm.js - Zero-Dependency X-Window Desktop Manager Runtime
  * Pure ES Module, compositor-accelerated geometry, no virtual DOM, no build step.
- * @version 1.1.0
+ * @version 2.0.0
  */
 
-export const XWM_VERSION = '1.1.0';
+export const XWM_VERSION = '2.0.0';
 export const STORAGE_VERSION = 1;
 const ATOM_PERSIST_PREFIX = '_XWM_PERSIST_';
+const MOTIF_HINTS_ATOM = '_MOTIF_WM_HINTS';
 
 export const XWM_THEMES = Object.freeze(['dark', 'light', 'high-contrast']);
 export const XWM_DESIGNS = Object.freeze([
@@ -369,6 +370,156 @@ function cloneAtomValue(value) {
   }
 }
 
+const VALID_TILING_STRATEGIES = new Set([
+  'grid',
+  'horizontal',
+  'vertical',
+  'master-stack',
+  'bsp',
+]);
+
+const SHORTCUT_KEY_ALIASES = Object.freeze({
+  tab: 'Tab',
+  esc: 'Escape',
+  escape: 'Escape',
+  enter: 'Enter',
+  return: 'Enter',
+  space: 'Space',
+  spacebar: 'Space',
+  ' ': 'Space',
+  arrowleft: 'ArrowLeft',
+  left: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+  right: 'ArrowRight',
+  arrowup: 'ArrowUp',
+  up: 'ArrowUp',
+  arrowdown: 'ArrowDown',
+  down: 'ArrowDown',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+});
+
+function normalizeKeyToken(rawKey) {
+  if (typeof rawKey !== 'string') return '';
+  const trimmed = rawKey === ' ' ? ' ' : rawKey.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (SHORTCUT_KEY_ALIASES[lower]) return SHORTCUT_KEY_ALIASES[lower];
+  if (lower.length === 1 && lower >= 'a' && lower <= 'z') {
+    return lower.toUpperCase();
+  }
+  if (/^f([1-9]|1[0-2])$/i.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  return trimmed;
+}
+
+function normalizeShortcutCombo(raw) {
+  if (typeof raw !== 'string') return '';
+  const parts = raw
+    .split('+')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+
+  const mods = { Ctrl: false, Alt: false, Shift: false, Meta: false };
+  let keyToken = '';
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const lower = part.toLowerCase();
+    const isLast = i === parts.length - 1;
+    if (!isLast && (lower === 'ctrl' || lower === 'control')) {
+      mods.Ctrl = true;
+    } else if (!isLast && (lower === 'alt' || lower === 'option')) {
+      mods.Alt = true;
+    } else if (!isLast && lower === 'shift') {
+      mods.Shift = true;
+    } else if (
+      !isLast &&
+      (lower === 'meta' || lower === 'cmd' || lower === 'command' || lower === 'super' || lower === 'win')
+    ) {
+      mods.Meta = true;
+    } else if (isLast) {
+      if (
+        lower === 'ctrl' ||
+        lower === 'control' ||
+        lower === 'alt' ||
+        lower === 'shift' ||
+        lower === 'meta'
+      ) {
+        return '';
+      }
+      keyToken = normalizeKeyToken(part);
+    } else {
+      return '';
+    }
+  }
+
+  if (!keyToken) return '';
+  const ordered = [];
+  if (mods.Ctrl) ordered.push('Ctrl');
+  if (mods.Alt) ordered.push('Alt');
+  if (mods.Shift) ordered.push('Shift');
+  if (mods.Meta) ordered.push('Meta');
+  ordered.push(keyToken);
+  return ordered.join('+');
+}
+
+function eventToShortcutCombo(ev) {
+  if (!ev || typeof ev.key !== 'string') return '';
+  const rawKey = ev.key;
+  if (
+    rawKey === 'Control' ||
+    rawKey === 'Alt' ||
+    rawKey === 'Shift' ||
+    rawKey === 'Meta' ||
+    rawKey === 'AltGraph'
+  ) {
+    return '';
+  }
+
+  let keyPart = rawKey;
+  if (typeof ev.code === 'string') {
+    if (/^Digit[0-9]$/.test(ev.code)) {
+      keyPart = ev.code.slice(5);
+    } else if (
+      /^Key[A-Z]$/.test(ev.code) &&
+      (rawKey === 'Unidentified' || rawKey.length !== 1 || rawKey.charCodeAt(0) > 127)
+    ) {
+      keyPart = ev.code.slice(3);
+    }
+  }
+
+  const normalizedKey = normalizeKeyToken(keyPart);
+  if (!normalizedKey) return '';
+
+  const ordered = [];
+  if (ev.ctrlKey) ordered.push('Ctrl');
+  if (ev.altKey) ordered.push('Alt');
+  if (ev.shiftKey) ordered.push('Shift');
+  if (ev.metaKey) ordered.push('Meta');
+  ordered.push(normalizedKey);
+  return ordered.join('+');
+}
+
+function isEditableTarget(target) {
+  if (!target || target.nodeType !== 1) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  const attr = target.getAttribute?.('contenteditable');
+  return Boolean(
+    target.isContentEditable || attr === 'true' || attr === ''
+  );
+}
+
 /**
  * Safely retrieve global localStorage if accessible.
  * @returns {Storage | null}
@@ -434,6 +585,25 @@ export class XWindowManager extends EventTarget {
   #background = { color: null, image: null, fit: 'cover' };
   #backgroundLockedByConfig = { color: false, image: false, fit: false };
   #iconVisibilityLockedByConfig = false;
+  #workspaceCount = 1;
+  #activeWorkspace = 0;
+  #workspaceLabels = ['1'];
+  #showPager = false;
+  #pagerLockedByConfig = null;
+  #workspacesLockedByConfig = false;
+  #filterTaskbar = true;
+  #pagerEl = null;
+  #shortcutsEnabled = true;
+  #shortcutsConfig = {};
+  #shortcuts = new Map();
+  #shortcutSeq = 0;
+  #switcherEl = null;
+  #switcherState = null;
+  #tilingMode = 'floating';
+  #masterRatio = 0.55;
+  #tilingGap = 0;
+  #suppressAutoTile = false;
+  #mruOrder = [];
   #customTeardowns = [];
   #ownsRoot = false;
   #destroyed = false;
@@ -447,6 +617,7 @@ export class XWindowManager extends EventTarget {
   #trayTeardowns = [];
 
   #topZ = 10;
+  #topAboveZ = 1000;
   #seq = 0;
   #focusedId = null;
   #bounds = null;
@@ -862,7 +1033,57 @@ export class XWindowManager extends EventTarget {
       }
     }
 
+    if (typeof config.workspaces === 'number') {
+      this.#workspaceCount = clamp(Math.floor(config.workspaces), 1, 9);
+      this.#showPager = this.#workspaceCount > 1;
+      this.#workspacesLockedByConfig = true;
+    } else if (config.workspaces && typeof config.workspaces === 'object') {
+      const wsCfg = config.workspaces;
+      this.#workspacesLockedByConfig = 'count' in wsCfg;
+      if (Number.isFinite(wsCfg.count)) {
+        this.#workspaceCount = clamp(Math.floor(wsCfg.count), 1, 9);
+      }
+      if (Array.isArray(wsCfg.labels) && wsCfg.labels.length > 0) {
+        this.#workspaceLabels = wsCfg.labels.map((l, i) =>
+          typeof l === 'string' && l.trim() ? l.trim() : String(i + 1)
+        );
+      }
+      if ('showPager' in wsCfg) {
+        this.#pagerLockedByConfig = Boolean(wsCfg.showPager);
+        this.#showPager = Boolean(wsCfg.showPager);
+      } else {
+        this.#showPager = this.#workspaceCount > 1;
+      }
+      if ('filterTaskbar' in wsCfg) {
+        this.#filterTaskbar = wsCfg.filterTaskbar !== false;
+      }
+    }
+    this.#syncWorkspaceLabels();
+
+    if (config.shortcuts === false) {
+      this.#shortcutsEnabled = false;
+    } else if (config.shortcuts && typeof config.shortcuts === 'object') {
+      this.#shortcutsEnabled = config.shortcuts.enabled !== false;
+      this.#shortcutsConfig = { ...config.shortcuts };
+    }
+
+    if (
+      config.tilingMode === 'grid' ||
+      config.tilingMode === 'master-stack' ||
+      config.tilingMode === 'bsp' ||
+      config.tilingMode === 'floating'
+    ) {
+      this.#tilingMode = config.tilingMode;
+    }
+    if (Number.isFinite(config.masterRatio)) {
+      this.#masterRatio = clamp(config.masterRatio, 0.25, 0.8);
+    }
+    if (Number.isFinite(config.tilingGap)) {
+      this.#tilingGap = Math.max(0, Math.round(config.tilingGap));
+    }
+
     this.#enhanceShellDom(config);
+    this.#setupPager();
     this.#setupDesktopIcons(config);
     this.#loadPersistedPrefs(config);
     this.#loadPersistedWallpaper();
@@ -870,11 +1091,13 @@ export class XWindowManager extends EventTarget {
     this.#applyDesktopBackground();
     this.#setupAnnouncer(config.announcer || null);
     this.#setupClock();
+    this.#registerDefaultShortcuts();
     this.#registerSystemApps();
     this.#loadPersistedWebApps();
     this.#initGlobalEvents();
     this.#syncBounds();
     this.#renderDesktopIcons();
+    this.#renderPager();
   }
 
   /**
@@ -930,6 +1153,11 @@ export class XWindowManager extends EventTarget {
       minimizable: appDef.minimizable !== false,
       maximizable: appDef.maximizable !== false,
       popOutable: appDef.popOutable !== false,
+      sticky: Boolean(appDef.sticky),
+      alwaysOnTop: Boolean(appDef.alwaysOnTop),
+      frameless: Boolean(appDef.frameless),
+      floating: Boolean(appDef.floating),
+      allowIframeAtoms: Boolean(appDef.allowIframeAtoms),
       defaultAtoms:
         appDef.defaultAtoms && typeof appDef.defaultAtoms === 'object'
           ? { ...appDef.defaultAtoms }
@@ -1021,11 +1249,30 @@ export class XWindowManager extends EventTarget {
 
     if (app.singleton && this.#windows.has(appId)) {
       const existing = this.#windows.get(appId);
+      if (
+        !existing.state.sticky &&
+        existing.state.workspace !== this.#activeWorkspace
+      ) {
+        this.switchWorkspace(existing.state.workspace);
+      }
       if (existing.state.mode === 'minimized') {
         this.setMode(appId, existing.state.prevMode || 'normal');
       }
       this.focus(appId);
       return existing.handle;
+    }
+
+    let parentWin = null;
+    if (
+      overrides.transientFor !== undefined &&
+      overrides.transientFor !== null
+    ) {
+      parentWin = this.#windows.get(overrides.transientFor) || null;
+      if (!parentWin) {
+        throw new Error(
+          `Invalid transientFor parent window: ${String(overrides.transientFor)}`
+        );
+      }
     }
 
     let winId;
@@ -1095,6 +1342,24 @@ export class XWindowManager extends EventTarget {
       app
     );
 
+    const workspace = Number.isInteger(overrides.workspace)
+      ? clamp(overrides.workspace, 0, this.#workspaceCount - 1)
+      : parentWin
+        ? parentWin.state.workspace
+        : this.#activeWorkspace;
+    const sticky = Boolean(overrides.sticky ?? app.sticky);
+    const shaded = Boolean(overrides.shaded) && requestedMode !== 'maximized';
+    const alwaysOnTop = Boolean(
+      overrides.alwaysOnTop ?? parentWin?.state.alwaysOnTop ?? app.alwaysOnTop
+    );
+    const transientFor = parentWin ? parentWin.state.id : null;
+    const baseFrameless = Boolean(overrides.frameless ?? app.frameless);
+    const floating = Boolean(
+      overrides.floating ?? (transientFor ? true : app.floating)
+    );
+
+    const zIndex = alwaysOnTop ? ++this.#topAboveZ : ++this.#topZ;
+
     const state = {
       id: winId,
       appId,
@@ -1103,19 +1368,39 @@ export class XWindowManager extends EventTarget {
           ? overrides.title
           : app.title,
       ...rect,
-      zIndex: ++this.#topZ,
+      zIndex,
       mode: requestedMode,
       prevMode,
       restoreRect,
+      workspace,
+      sticky,
+      shaded,
+      alwaysOnTop,
+      transientFor,
+      frameless: baseFrameless,
+      floating,
     };
 
     const instance = this.#createWindowElement(app, state);
+    instance.baseFrameless = baseFrameless;
     this.#seedWindowAtoms(instance, app, overrides);
+    this.#syncMotifFrameless(instance);
+    if (instance.state.shaded) {
+      instance.el.dataset.shaded = 'true';
+    }
+    if (instance.state.alwaysOnTop) {
+      instance.el.dataset.alwaysOnTop = 'true';
+    }
+    if (instance.state.frameless) {
+      instance.el.dataset.frameless = 'true';
+    }
+
     const ctx = this.#createMountContext(instance, overrides);
     instance.ctx = ctx;
     instance.handle = this.#createWindowHandle(instance);
 
     this.#windows.set(winId, instance);
+    this.#mruOrder.unshift(winId);
     this.#workspace.appendChild(instance.el);
     if (this.#taskbar && instance.taskbarPill) {
       this.#taskbar.appendChild(instance.taskbarPill);
@@ -1123,6 +1408,8 @@ export class XWindowManager extends EventTarget {
 
     this.#applyGeometry(instance);
     this.#syncWindowControlStates(instance);
+    this.#syncWorkspaceVisibility();
+    this.#renderPager();
 
     try {
       const cleanup = app.onMount(instance.body, ctx);
@@ -1131,7 +1418,7 @@ export class XWindowManager extends EventTarget {
       }
     } catch (err) {
       instance.ac.abort();
-      for (const fn of instance.teardowns) {
+      for (const fn of [...instance.teardowns]) {
         try {
           fn();
         } catch {
@@ -1141,13 +1428,23 @@ export class XWindowManager extends EventTarget {
       instance.el.remove();
       instance.taskbarPill?.remove();
       this.#windows.delete(winId);
+      const mruIdx = this.#mruOrder.indexOf(winId);
+      if (mruIdx !== -1) this.#mruOrder.splice(mruIdx, 1);
+      this.#renderPager();
       throw err;
     }
 
-    if (state.mode !== 'minimized') {
+    if (
+      state.mode !== 'minimized' &&
+      (state.sticky || state.workspace === this.#activeWorkspace)
+    ) {
       this.focus(winId);
-    } else if (instance.taskbarPill) {
+    } else if (state.mode === 'minimized' && instance.taskbarPill) {
       instance.taskbarPill.classList.add('is-minimized');
+    }
+
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
     }
 
     this.#emit('window:open', {
@@ -1191,6 +1488,12 @@ export class XWindowManager extends EventTarget {
       }
     }
 
+    for (const childId of this.getTransientChildren(winId)) {
+      if (!this.close(childId, { force }) && !force) {
+        return false;
+      }
+    }
+
     if (this.#openDockMenu?.winId === winId) {
       this.#closeDockMenu();
     }
@@ -1223,6 +1526,10 @@ export class XWindowManager extends EventTarget {
     win.el.remove();
     win.taskbarPill?.remove();
     this.#windows.delete(winId);
+    const mruIdx = this.#mruOrder.indexOf(winId);
+    if (mruIdx !== -1) {
+      this.#mruOrder.splice(mruIdx, 1);
+    }
 
     if (this.#focusedId === winId) {
       this.#focusedId = null;
@@ -1230,6 +1537,11 @@ export class XWindowManager extends EventTarget {
       if (next) {
         this.focus(next.state.id);
       }
+    }
+
+    this.#renderPager();
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
     }
 
     this.#emit('window:close', { winId, appId: closedAppId });
@@ -1246,8 +1558,11 @@ export class XWindowManager extends EventTarget {
   focus(winId) {
     const win = this.#windows.get(winId);
     if (!win || win.state.mode === 'minimized') return false;
+    if (!win.state.sticky && win.state.workspace !== this.#activeWorkspace) {
+      return false;
+    }
 
-    if (this.#topZ > 1000) {
+    if (this.#topZ >= 999 || this.#topAboveZ >= 1899) {
       this.#renormalizeZStack();
     }
 
@@ -1269,9 +1584,21 @@ export class XWindowManager extends EventTarget {
     }
 
     const alreadyFocused = prevId === winId;
-    win.state.zIndex = ++this.#topZ;
+    if (win.state.alwaysOnTop) {
+      win.state.zIndex = ++this.#topAboveZ;
+    } else {
+      win.state.zIndex = ++this.#topZ;
+    }
     win.el.style.zIndex = String(win.state.zIndex);
     this.#focusedId = winId;
+
+    const mruIdx = this.#mruOrder.indexOf(winId);
+    if (mruIdx !== -1) {
+      this.#mruOrder.splice(mruIdx, 1);
+    }
+    this.#mruOrder.unshift(winId);
+
+    this.#raiseTransientDescendants(win);
 
     win.el.classList.add('is-focused');
     if (win.taskbarPill) {
@@ -1325,10 +1652,32 @@ export class XWindowManager extends EventTarget {
       Object.assign(state, this.#clampRect(state.restoreRect, win.app));
     }
 
+    if (nextMode === 'maximized' && state.shaded) {
+      this.setShaded(winId, false);
+    }
+
     state.mode = nextMode;
     win.el.dataset.mode = nextMode;
     this.#applyGeometry(win);
     this.#syncWindowControlStates(win);
+
+    if (nextMode === 'minimized') {
+      for (const childId of this.getTransientChildren(winId)) {
+        const child = this.#windows.get(childId);
+        if (child && child.state.mode !== 'minimized') {
+          child.minimizedWithParent = true;
+          this.setMode(childId, 'minimized');
+        }
+      }
+    } else if (prevMode === 'minimized') {
+      for (const childId of this.getTransientChildren(winId)) {
+        const child = this.#windows.get(childId);
+        if (child && child.minimizedWithParent && child.state.mode === 'minimized') {
+          child.minimizedWithParent = false;
+          this.setMode(childId, child.state.prevMode || 'normal');
+        }
+      }
+    }
 
     if (nextMode !== 'minimized') {
       this.focus(winId);
@@ -1342,6 +1691,10 @@ export class XWindowManager extends EventTarget {
       this.#emit('window:blur', { winId, appId: win.state.appId });
       const next = this.#getTopWindow();
       if (next) this.focus(next.state.id);
+    }
+
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
     }
 
     this.#recordAppRect(win);
@@ -1524,6 +1877,9 @@ export class XWindowManager extends EventTarget {
     }
 
     win.atoms.set(key, { value, persist: nextPersist });
+    if (key === MOTIF_HINTS_ATOM) {
+      this.#syncMotifFrameless(win);
+    }
     this.#emit('window:atom', {
       winId,
       appId: win.state.appId,
@@ -1576,6 +1932,9 @@ export class XWindowManager extends EventTarget {
     }
     const prevEntry = win.atoms.get(key);
     win.atoms.delete(key);
+    if (key === MOTIF_HINTS_ATOM) {
+      this.#syncMotifFrameless(win);
+    }
     this.#emit('window:atom', {
       winId,
       appId: win.state.appId,
@@ -1999,6 +2358,9 @@ export class XWindowManager extends EventTarget {
 
     this.#updateWindowLabels(win);
     this.#notifyResize(win);
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
     this.#emit('window:popout', {
       winId,
       appId: win.state.appId,
@@ -2060,6 +2422,9 @@ export class XWindowManager extends EventTarget {
     this.#updateWindowLabels(win);
     if (notify) {
       this.#notifyResize(win);
+    }
+    if (!this.#suppressAutoTile && notify && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
     }
     if (focus && win.state.mode !== 'minimized') {
       this.focus(winId);
@@ -2157,6 +2522,655 @@ export class XWindowManager extends EventTarget {
   }
 
   /**
+   * Configure the number of virtual workspaces (clamped to 1..9).
+   * Windows on removed workspaces move safely to the last valid workspace.
+   * @param {number} count
+   */
+  setWorkspaceCount(count) {
+    this.#assertAlive();
+    const raw = Number(count);
+    const nextCount = Number.isFinite(raw) ? clamp(Math.floor(raw), 1, 9) : 1;
+    const prevCount = this.#workspaceCount;
+    if (nextCount === prevCount) return;
+
+    this.#workspaceCount = nextCount;
+    this.#syncWorkspaceLabels();
+    if (this.#pagerLockedByConfig === null) {
+      this.#showPager = nextCount > 1;
+    }
+
+    const prevActive = this.#activeWorkspace;
+    if (this.#activeWorkspace >= nextCount) {
+      this.#activeWorkspace = nextCount - 1;
+    }
+
+    for (const win of this.#windows.values()) {
+      if (win.state.workspace >= nextCount) {
+        const oldWs = win.state.workspace;
+        win.state.workspace = nextCount - 1;
+        this.#emit('window:workspace', {
+          winId: win.state.id,
+          appId: win.state.appId,
+          workspace: win.state.workspace,
+          prevWorkspace: oldWs,
+          sticky: win.state.sticky,
+        });
+      }
+    }
+
+    this.#syncWorkspaceVisibility();
+    this.#renderPager();
+    if (this.#activeWorkspace !== prevActive) {
+      const top = this.#getTopWindow();
+      if (top) this.focus(top.state.id);
+      this.#emit('workspace:change', {
+        active: this.#activeWorkspace,
+        previous: prevActive,
+        count: nextCount,
+      });
+    }
+    this.saveLayout();
+  }
+
+  /**
+   * Return the configured virtual workspace count.
+   * @returns {number}
+   */
+  getWorkspaceCount() {
+    return this.#workspaceCount;
+  }
+
+  /**
+   * Return the active zero-based virtual workspace index.
+   * @returns {number}
+   */
+  getActiveWorkspace() {
+    return this.#activeWorkspace;
+  }
+
+  /**
+   * Switch to another virtual workspace without unmounting windows.
+   * @param {number} index
+   * @returns {boolean}
+   */
+  switchWorkspace(index) {
+    this.#assertAlive();
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= this.#workspaceCount ||
+      index === this.#activeWorkspace
+    ) {
+      return false;
+    }
+
+    const previous = this.#activeWorkspace;
+    this.#closeSwitcher(false);
+    this.#closeDockMenu();
+    this.#setStartMenuOpen(false);
+    this.#setTrayMenuOpen(false);
+    this.closeContextMenu(false);
+
+    const prevFocused = this.#focusedId
+      ? this.#windows.get(this.#focusedId) ?? null
+      : null;
+
+    if (
+      prevFocused &&
+      !prevFocused.state.sticky &&
+      prevFocused.state.workspace !== index
+    ) {
+      prevFocused.el.classList.remove('is-focused');
+      if (prevFocused.taskbarPill) {
+        prevFocused.taskbarPill.classList.remove('is-active');
+        prevFocused.taskbarPill.setAttribute('aria-pressed', 'false');
+      }
+      if (prevFocused.app.onBlur) {
+        prevFocused.app.onBlur(prevFocused.body, prevFocused.ctx);
+      }
+      for (const hook of prevFocused.hooks.blur) {
+        hook(prevFocused.body, prevFocused.ctx);
+      }
+      this.#emit('window:blur', {
+        winId: prevFocused.state.id,
+        appId: prevFocused.state.appId,
+      });
+      this.#focusedId = null;
+    }
+
+    this.#activeWorkspace = index;
+    this.#syncWorkspaceVisibility();
+    this.#renderPager();
+
+    if (!this.#focusedId) {
+      const top = this.#getTopWindow();
+      if (top) {
+        this.focus(top.state.id);
+      }
+    }
+
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
+
+    this.#emit('workspace:change', {
+      active: index,
+      previous,
+      count: this.#workspaceCount,
+    });
+    this.#announce(
+      `Workspace ${this.#workspaceLabels[index] || String(index + 1)}`
+    );
+    this.saveLayout();
+    return true;
+  }
+
+  /**
+   * Move a window (and its transient children) to another workspace.
+   * @param {string} winId
+   * @param {number} index
+   * @returns {boolean}
+   */
+  moveWindowToWorkspace(winId, index) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (
+      !win ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= this.#workspaceCount
+    ) {
+      return false;
+    }
+
+    const targets = [win, ...this.#collectTransientDescendantInstances(winId)];
+    let changedAny = false;
+    let movedFocusedAway = false;
+
+    for (const target of targets) {
+      const prevWorkspace = target.state.workspace;
+      if (prevWorkspace === index) continue;
+      changedAny = true;
+      target.state.workspace = index;
+      if (
+        this.#focusedId === target.state.id &&
+        !target.state.sticky &&
+        index !== this.#activeWorkspace
+      ) {
+        movedFocusedAway = true;
+      }
+      this.#emit('window:workspace', {
+        winId: target.state.id,
+        appId: target.state.appId,
+        workspace: index,
+        prevWorkspace,
+        sticky: target.state.sticky,
+      });
+    }
+
+    if (!changedAny) return false;
+
+    if (movedFocusedAway && this.#focusedId) {
+      const prev = this.#windows.get(this.#focusedId);
+      if (prev) {
+        prev.el.classList.remove('is-focused');
+        prev.taskbarPill?.classList.remove('is-active');
+        prev.taskbarPill?.setAttribute('aria-pressed', 'false');
+        if (prev.app.onBlur) prev.app.onBlur(prev.body, prev.ctx);
+        for (const hook of prev.hooks.blur) {
+          hook(prev.body, prev.ctx);
+        }
+        this.#emit('window:blur', { winId: prev.state.id, appId: prev.state.appId });
+      }
+      this.#focusedId = null;
+    }
+
+    this.#syncWorkspaceVisibility();
+    this.#renderPager();
+
+    if (movedFocusedAway) {
+      const top = this.#getTopWindow();
+      if (top) this.focus(top.state.id);
+    }
+
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
+
+    this.saveLayout();
+    return true;
+  }
+
+  /**
+   * Toggle sticky pinning across all virtual workspaces for a window.
+   * @param {string} winId
+   * @param {boolean} sticky
+   * @returns {boolean}
+   */
+  setWindowSticky(winId, sticky) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    const nextSticky = Boolean(sticky);
+    if (win.state.sticky === nextSticky) return false;
+
+    win.state.sticky = nextSticky;
+    this.#syncWorkspaceVisibility();
+    this.#renderPager();
+
+    if (!nextSticky && win.state.workspace !== this.#activeWorkspace && this.#focusedId === winId) {
+      win.el.classList.remove('is-focused');
+      win.taskbarPill?.classList.remove('is-active');
+      win.taskbarPill?.setAttribute('aria-pressed', 'false');
+      this.#focusedId = null;
+      const top = this.#getTopWindow();
+      if (top) this.focus(top.state.id);
+    }
+
+    if (!this.#suppressAutoTile && this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
+
+    this.#emit('window:workspace', {
+      winId,
+      appId: win.state.appId,
+      workspace: win.state.workspace,
+      prevWorkspace: win.state.workspace,
+      sticky: nextSticky,
+    });
+    this.saveLayout();
+    return true;
+  }
+
+  /**
+   * Set EWMH window shading (_NET_WM_STATE_SHADED) on a window.
+   * @param {string} winId
+   * @param {boolean} shaded
+   * @returns {boolean}
+   */
+  setShaded(winId, shaded) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    const next = Boolean(shaded);
+    if (next && win.state.mode === 'maximized') return false;
+    if (win.state.shaded === next) return false;
+
+    win.state.shaded = next;
+    if (next) {
+      win.el.dataset.shaded = 'true';
+    } else {
+      delete win.el.dataset.shaded;
+    }
+
+    this.#emit('window:shade', {
+      winId,
+      appId: win.state.appId,
+      shaded: next,
+    });
+    this.#announce(`${win.state.title} ${next ? 'shaded' : 'unshaded'}`);
+    this.saveLayout();
+    return true;
+  }
+
+  /**
+   * Toggle EWMH window shading for a window.
+   * @param {string} winId
+   * @returns {boolean} Resulting shaded state
+   */
+  toggleShade(winId) {
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    this.setShaded(winId, !win.state.shaded);
+    return win.state.shaded;
+  }
+
+  /**
+   * Promote or demote a window in the _NET_WM_STATE_ABOVE layer (z-index 1000..1899).
+   * @param {string} winId
+   * @param {boolean} enabled
+   * @returns {boolean}
+   */
+  setAlwaysOnTop(winId, enabled) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    const next = Boolean(enabled);
+    if (win.state.alwaysOnTop === next) return false;
+
+    win.state.alwaysOnTop = next;
+    if (next) {
+      win.el.dataset.alwaysOnTop = 'true';
+      if (this.#topAboveZ >= 1899) this.#renormalizeZStack();
+      win.state.zIndex = ++this.#topAboveZ;
+    } else {
+      delete win.el.dataset.alwaysOnTop;
+      if (this.#topZ >= 999) this.#renormalizeZStack();
+      win.state.zIndex = ++this.#topZ;
+    }
+    win.el.style.zIndex = String(win.state.zIndex);
+    this.#raiseTransientDescendants(win);
+
+    this.#emit('window:layer', {
+      winId,
+      appId: win.state.appId,
+      alwaysOnTop: next,
+    });
+    this.saveLayout();
+    return true;
+  }
+
+  /**
+   * Return open direct transient child window IDs for a parent window.
+   * @param {string} parentWinId
+   * @returns {string[]}
+   */
+  getTransientChildren(parentWinId) {
+    if (typeof parentWinId !== 'string' || !parentWinId) return [];
+    const out = [];
+    for (const win of this.#windows.values()) {
+      if (win.state.transientFor === parentWinId) {
+        out.push(win.state.id);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Register a normalized global shortcut handler (XGrabKey semantics).
+   * @param {string} combo
+   * @param {(ev: KeyboardEvent | null, ctx: object) => void} handler
+   * @param {{ allowInInputs?: boolean, description?: string, priority?: number }} [options]
+   * @returns {() => void}
+   */
+  registerShortcut(combo, handler, options = {}) {
+    this.#assertAlive();
+    const normalized = normalizeShortcutCombo(combo);
+    if (!normalized) {
+      throw new TypeError(`Invalid shortcut combo: "${String(combo)}"`);
+    }
+    if (typeof handler !== 'function') {
+      throw new TypeError('registerShortcut requires a handler function.');
+    }
+
+    const entry = {
+      id: ++this.#shortcutSeq,
+      combo: normalized,
+      handler,
+      allowInInputs: Boolean(options?.allowInInputs),
+      description:
+        typeof options?.description === 'string' ? options.description : '',
+      priority: Number.isFinite(options?.priority) ? options.priority : 0,
+    };
+
+    let list = this.#shortcuts.get(normalized);
+    if (!list) {
+      list = [];
+      this.#shortcuts.set(normalized, list);
+    }
+    list.push(entry);
+    list.sort((a, b) => b.priority - a.priority || b.id - a.id);
+
+    this.#broadcastShortcutsSync();
+    return () => this.unregisterShortcut(normalized, handler);
+  }
+
+  /**
+   * Unregister a global shortcut by combo, or a specific handler for that combo.
+   * @param {string} combo
+   * @param {Function} [handler]
+   * @returns {boolean}
+   */
+  unregisterShortcut(combo, handler) {
+    const normalized = normalizeShortcutCombo(combo);
+    if (!normalized || !this.#shortcuts.has(normalized)) return false;
+
+    if (typeof handler === 'function') {
+      const list = this.#shortcuts.get(normalized);
+      const next = list.filter((e) => e.handler !== handler);
+      if (next.length === list.length) return false;
+      if (next.length === 0) {
+        this.#shortcuts.delete(normalized);
+      } else {
+        this.#shortcuts.set(normalized, next);
+      }
+      this.#broadcastShortcutsSync();
+      return true;
+    }
+
+    const removed = this.#shortcuts.delete(normalized);
+    if (removed) {
+      this.#broadcastShortcutsSync();
+    }
+    return removed;
+  }
+
+  /**
+   * List registered global shortcut combos and descriptions.
+   * @returns {Array<{ combo: string, description: string, allowInInputs: boolean }>}
+   */
+  getShortcuts() {
+    const out = [];
+    for (const [combo, list] of this.#shortcuts.entries()) {
+      const top = list[0];
+      out.push({
+        combo,
+        description: top?.description || '',
+        allowInInputs: list.some((e) => e.allowInInputs),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Attach a dedicated MessageChannel IPC bridge to a hosted iframe element.
+   * Re-initializes cleanly on reload and auto-closes ports on window close().
+   * @param {string} winId
+   * @param {HTMLIFrameElement} iframeEl
+   * @param {{ allowIframeAtoms?: boolean, syncTitle?: boolean, onNavigate?: (data: object) => void, onMessage?: (type: string, data: object) => void }} [options]
+   * @returns {() => void}
+   */
+  attachIframeBridge(winId, iframeEl, options = {}) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) {
+      throw new Error(`Unknown XWM window: ${String(winId)}`);
+    }
+    if (!iframeEl || typeof iframeEl.addEventListener !== 'function') {
+      throw new TypeError('attachIframeBridge requires a valid iframe element.');
+    }
+
+    if (win.ipc?.cleanup) {
+      win.ipc.cleanup();
+    }
+
+    const ipcState = {
+      iframeEl,
+      port1: null,
+      allowIframeAtoms: Boolean(
+        options?.allowIframeAtoms ?? win.app.allowIframeAtoms
+      ),
+      syncTitle: options?.syncTitle === true,
+      onNavigate:
+        typeof options?.onNavigate === 'function' ? options.onNavigate : null,
+      onMessage:
+        typeof options?.onMessage === 'function' ? options.onMessage : null,
+      cleanup: null,
+    };
+
+    const closePort = () => {
+      if (ipcState.port1) {
+        try {
+          ipcState.port1.onmessage = null;
+          ipcState.port1.close?.();
+        } catch {
+          // Ignore port close errors
+        }
+        ipcState.port1 = null;
+      }
+    };
+
+    const onLoad = () => {
+      closePort();
+      const targetWin = iframeEl.contentWindow;
+      if (!targetWin || typeof targetWin.postMessage !== 'function') return;
+
+      const payload = {
+        type: 'xwm:ipc-init',
+        winId,
+        shortcuts: this.#getRegisteredShortcutCombos(),
+        shortcutPolicies: this.#getShortcutPolicyMap(),
+      };
+
+      if (typeof globalThis.MessageChannel === 'function') {
+        try {
+          const channel = new globalThis.MessageChannel();
+          channel.port1.onmessage = (ev) => {
+            this.#handleIpcMessage(win, ev?.data, { fromPort: true });
+          };
+          channel.port1.start?.();
+          ipcState.port1 = channel.port1;
+          targetWin.postMessage(payload, '*', [channel.port2]);
+          return;
+        } catch {
+          closePort();
+        }
+      }
+
+      try {
+        targetWin.postMessage(payload, '*');
+      } catch {
+        // Ignore cross-origin postMessage restrictions on initial handshake
+      }
+    };
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      iframeEl.removeEventListener('load', onLoad);
+      closePort();
+      if (win.ipc === ipcState) {
+        win.ipc = null;
+      }
+      const idx = win.teardowns.indexOf(cleanup);
+      if (idx !== -1) win.teardowns.splice(idx, 1);
+    };
+
+    ipcState.cleanup = cleanup;
+    win.ipc = ipcState;
+    win.teardowns.push(cleanup);
+    iframeEl.addEventListener('load', onLoad);
+
+    return cleanup;
+  }
+
+  /**
+   * Send a structured IPC message to an iframe-hosted window over MessageChannel or postMessage fallback.
+   * @param {string} winId
+   * @param {string} type
+   * @param {unknown} [payload]
+   * @returns {boolean}
+   */
+  sendWindowMessage(winId, type, payload = null) {
+    const win = this.#windows.get(winId);
+    if (!win || !win.ipc || typeof type !== 'string' || !type) return false;
+    const envelope = { channel: 'xwm:ipc', type, payload };
+    if (win.ipc.port1) {
+      try {
+        win.ipc.port1.postMessage(envelope);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    const targetWin = win.ipc.iframeEl?.contentWindow;
+    if (targetWin && typeof targetWin.postMessage === 'function') {
+      try {
+        targetWin.postMessage(envelope, '*');
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Set dynamic auto-tiling mode ('floating' | 'grid' | 'master-stack' | 'bsp').
+   * @param {'floating' | 'grid' | 'master-stack' | 'bsp'} mode
+   */
+  setTilingMode(mode) {
+    this.#assertAlive();
+    if (
+      mode !== 'floating' &&
+      mode !== 'grid' &&
+      mode !== 'master-stack' &&
+      mode !== 'bsp'
+    ) {
+      throw new TypeError(`Invalid tiling mode: ${String(mode)}`);
+    }
+    this.#tilingMode = mode;
+    if (mode !== 'floating') {
+      this.#autoRetile();
+    }
+    this.#emit('layout:mode', {
+      mode: this.#tilingMode,
+      masterRatio: this.#masterRatio,
+      gap: this.#tilingGap,
+    });
+    this.saveLayout();
+  }
+
+  /**
+   * Read the active auto-tiling mode.
+   * @returns {'floating' | 'grid' | 'master-stack' | 'bsp'}
+   */
+  getTilingMode() {
+    return this.#tilingMode;
+  }
+
+  /**
+   * Update Master-Stack split ratio (clamped to 0.25..0.80) and retile if active.
+   * @param {number} ratio
+   */
+  setMasterRatio(ratio) {
+    this.#assertAlive();
+    const num = Number(ratio);
+    const next = Number.isFinite(num) ? clamp(num, 0.25, 0.8) : 0.55;
+    this.#masterRatio = next;
+    if (this.#tilingMode === 'master-stack') {
+      this.#autoRetile();
+    }
+    this.#emit('layout:mode', {
+      mode: this.#tilingMode,
+      masterRatio: this.#masterRatio,
+      gap: this.#tilingGap,
+    });
+    this.saveLayout();
+  }
+
+  /**
+   * Mark or unmark an individual window as floating (exempt from auto-tiling).
+   * @param {string} winId
+   * @param {boolean} floating
+   * @returns {boolean}
+   */
+  setWindowFloating(winId, floating) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    const next = Boolean(floating);
+    if (win.state.floating === next) return false;
+    win.state.floating = next;
+    if (this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
+    this.saveLayout();
+    return true;
+  }
+
+  /**
    * Snap or dock a window to a predefined workspace zone.
    * @param {string} winId
    * @param {'left'|'right'|'top'|'bottom'|'top-left'|'top-right'|'bottom-left'|'bottom-right'|'center'|'maximize'} zone
@@ -2236,54 +3250,40 @@ export class XWindowManager extends EventTarget {
   }
 
   /**
-   * Automatically arrange all visible windows into a non-overlapping layout.
-   * @param {'grid' | 'horizontal' | 'vertical'} [strategy]
+   * Automatically arrange visible active-workspace windows into a non-overlapping layout.
+   * @param {'grid' | 'horizontal' | 'vertical' | 'master-stack' | 'bsp'} [strategy]
+   * @param {{ gap?: number, masterRatio?: number, respectFloating?: boolean }} [options]
    */
-  tileWindows(strategy = 'grid') {
-    const visible = [...this.#windows.values()].filter(
-      (w) => w.state.mode !== 'minimized'
-    );
+  tileWindows(strategy = 'grid', options = {}) {
+    const resolvedStrategy = VALID_TILING_STRATEGIES.has(strategy)
+      ? strategy
+      : 'grid';
+    const respectFloating = Boolean(options?.respectFloating);
+    const visible = this.#getTileableWindows({ respectFloating });
     if (visible.length === 0) return;
 
     this.#syncBounds();
     const bounds = this.#getBounds();
-    const bw = Math.max(this.#minWidth, Math.floor(bounds.width));
-    const bh = Math.max(this.#minHeight, Math.floor(bounds.height));
+    const gap = Number.isFinite(options?.gap)
+      ? Math.max(0, Math.round(options.gap))
+      : this.#tilingGap;
+    const masterRatio = Number.isFinite(options?.masterRatio)
+      ? clamp(options.masterRatio, 0.25, 0.8)
+      : this.#masterRatio;
 
-    let cols;
-    let rows;
-    if (strategy === 'horizontal') {
-      cols = visible.length;
-      rows = 1;
-    } else if (strategy === 'vertical') {
-      cols = 1;
-      rows = visible.length;
-    } else {
-      cols = Math.ceil(Math.sqrt(visible.length));
-      rows = Math.ceil(visible.length / cols);
-    }
-
-    const cellW = Math.floor(bw / cols);
-    const cellH = Math.floor(bh / rows);
+    const ordered = this.#orderTileWindows(visible, resolvedStrategy);
+    const rects = this.#computeTilingRects(ordered.length, resolvedStrategy, bounds, {
+      gap,
+      masterRatio,
+    });
 
     this.#suppressSave = true;
     try {
-      visible.forEach((win, idx) => {
-        const col = idx % cols;
-        const row = Math.floor(idx / cols);
-        const isLastCol = col === cols - 1 || idx === visible.length - 1;
-        const rawW = isLastCol ? bw - col * cellW : cellW;
-        const rawH = row === rows - 1 ? bh - row * cellH : cellH;
-
+      ordered.forEach((win, idx) => {
+        const rawRect = rects[idx];
         win.state.mode = 'normal';
         win.el.dataset.mode = 'normal';
-        Object.assign(
-          win.state,
-          this.#clampRect(
-            { x: col * cellW, y: row * cellH, w: rawW, h: rawH },
-            win.app
-          )
-        );
+        Object.assign(win.state, this.#clampRect(rawRect, win.app));
         win.state.restoreRect = {
           x: win.state.x,
           y: win.state.y,
@@ -2300,10 +3300,10 @@ export class XWindowManager extends EventTarget {
     }
 
     this.#emit('layout:tile', {
-      strategy,
-      count: visible.length,
+      strategy: resolvedStrategy,
+      count: ordered.length,
     });
-    this.#announce(`Tiled ${visible.length} windows`);
+    this.#announce(`Tiled ${ordered.length} windows`);
     this.saveLayout();
   }
 
@@ -2486,6 +3486,11 @@ export class XWindowManager extends EventTarget {
     }
     return {
       version: STORAGE_VERSION,
+      activeWorkspace: this.#activeWorkspace,
+      workspaceCount: this.#workspaceCount,
+      tilingMode: this.#tilingMode,
+      masterRatio: this.#masterRatio,
+      tilingGap: this.#tilingGap,
       windows: [...this.#windows.values()].map((win) => {
         const saved = {
           ...win.state,
@@ -2580,19 +3585,41 @@ export class XWindowManager extends EventTarget {
         }
       }
 
-      const sorted = [...payload.windows].sort(
-        (a, b) => (a?.zIndex ?? 0) - (b?.zIndex ?? 0)
-      );
+      const sorted = this.#sortSavedEntriesParentFirst(payload.windows);
 
       this.#suppressSave = true;
+      this.#suppressAutoTile = true;
       try {
         for (const winId of [...this.#windows.keys()]) {
           this.close(winId, { force: true });
         }
 
+        if (
+          !this.#workspacesLockedByConfig &&
+          Number.isInteger(payload.workspaceCount) &&
+          payload.workspaceCount >= 1
+        ) {
+          this.#workspaceCount = clamp(payload.workspaceCount, 1, 9);
+          this.#syncWorkspaceLabels();
+          if (this.#pagerLockedByConfig === null) {
+            this.#showPager = this.#workspaceCount > 1;
+          }
+        }
+        if (Number.isInteger(payload.activeWorkspace)) {
+          this.#activeWorkspace = clamp(
+            payload.activeWorkspace,
+            0,
+            this.#workspaceCount - 1
+          );
+        }
+
         for (const saved of sorted) {
           if (!saved || !this.#apps.has(saved.appId)) continue;
-          const handle = this.open(saved.appId, saved);
+          const openOpts = { ...saved };
+          if (openOpts.transientFor && !this.#windows.has(openOpts.transientFor)) {
+            delete openOpts.transientFor;
+          }
+          const handle = this.open(saved.appId, openOpts);
           const win = this.#windows.get(handle.winId);
           if (win) {
             win.state.mode =
@@ -2605,6 +3632,13 @@ export class XWindowManager extends EventTarget {
               saved.restoreRect || saved,
               win.app
             );
+            win.state.shaded =
+              Boolean(saved.shaded) && win.state.mode !== 'maximized';
+            if (win.state.shaded) {
+              win.el.dataset.shaded = 'true';
+            } else {
+              delete win.el.dataset.shaded;
+            }
             win.el.dataset.mode = win.state.mode;
             this.#applyGeometry(win);
             this.#syncWindowControlStates(win);
@@ -2612,7 +3646,10 @@ export class XWindowManager extends EventTarget {
           }
           restoredAny = true;
         }
+        this.#syncWorkspaceVisibility();
+        this.#renderPager();
       } finally {
+        this.#suppressAutoTile = false;
         this.#suppressSave = false;
       }
     }
@@ -2715,6 +3752,7 @@ export class XWindowManager extends EventTarget {
     }
 
     this.#suppressSave = true;
+    this.#suppressAutoTile = true;
     try {
       for (const id of [...this.#windows.keys()]) {
         this.close(id, { force: true });
@@ -2724,7 +3762,12 @@ export class XWindowManager extends EventTarget {
         this.open(id);
       }
     } finally {
+      this.#suppressAutoTile = false;
       this.#suppressSave = false;
+    }
+
+    if (this.#tilingMode !== 'floating') {
+      this.#autoRetile();
     }
 
     this.saveLayout({ immediate: true });
@@ -3057,25 +4100,16 @@ export class XWindowManager extends EventTarget {
           syncFrame();
         });
 
-        if (typeof globalThis.addEventListener === 'function') {
-          globalThis.addEventListener(
-            'message',
-            (ev) => {
-              if (
-                ev.source === iframe.contentWindow &&
-                ev.data &&
-                ev.data.type === 'xwm:frame-nav' &&
-                typeof ev.data.url === 'string'
-              ) {
-                activeUrl = ev.data.url;
-                urlDisplay.textContent = activeUrl;
-                urlDisplay.title = activeUrl;
-                extLink.setAttribute('href', activeUrl);
-              }
-            },
-            { signal: ctx.signal }
-          );
-        }
+        manager.attachIframeBridge(ctx.winId, iframe, {
+          onNavigate: (data) => {
+            if (typeof data?.url === 'string' && data.url) {
+              activeUrl = data.url;
+              urlDisplay.textContent = activeUrl;
+              urlDisplay.title = activeUrl;
+              extLink.setAttribute('href', activeUrl);
+            }
+          },
+        });
 
         const ensureFrameUrl = () => {
           const canProxy = Boolean(manager.getProxyUrl());
@@ -3383,6 +4417,11 @@ export class XWindowManager extends EventTarget {
       desktopIcons: this.getDesktopIcons(),
       bounds: { ...this.#getBounds() },
       focusedId: this.#focusedId,
+      activeWorkspace: this.#activeWorkspace,
+      workspaceCount: this.#workspaceCount,
+      tilingMode: this.#tilingMode,
+      masterRatio: this.#masterRatio,
+      tilingGap: this.#tilingGap,
       apps: this.getApps(),
       webApps: this.getWebApps(),
       windows: [...this.#windows.values()].map((w) => ({
@@ -3398,6 +4437,13 @@ export class XWindowManager extends EventTarget {
         prevMode: w.state.prevMode,
         focused:
           w.state.id === this.#focusedId && w.state.mode !== 'minimized',
+        workspace: w.state.workspace,
+        sticky: w.state.sticky,
+        shaded: w.state.shaded,
+        alwaysOnTop: w.state.alwaysOnTop,
+        transientFor: w.state.transientFor,
+        frameless: w.state.frameless,
+        floating: w.state.floating,
         drawerOpen: this.isWindowDrawerOpen(w.state.id),
         poppedOut: this.isPoppedOut(w.state.id),
         atoms: Object.fromEntries(
@@ -3552,6 +4598,7 @@ export class XWindowManager extends EventTarget {
       workspace: this.#workspace,
       desktopIcons: this.#desktopIconsEl,
       panel: this.#panel,
+      pager: this.#pagerEl,
       taskbar: this.#taskbar,
       startBtn: this.#startBtn,
       startMenu: this.#startMenu,
@@ -3600,6 +4647,7 @@ export class XWindowManager extends EventTarget {
   destroy({ removeDom = this.#ownsRoot } = {}) {
     if (this.#destroyed) return;
 
+    this.#closeSwitcher(false);
     this.#closeDockMenu();
     this.#setTrayMenuOpen(false);
     this.closeContextMenu(false);
@@ -3642,6 +4690,8 @@ export class XWindowManager extends EventTarget {
     this.#customTeardowns = [];
     this.#iconElements.clear();
     this.#iconPositions.clear();
+    this.#shortcuts.clear();
+    this.#mruOrder = [];
     this.#lastAppRects.clear();
     this.#pinnedIcons.clear();
     this.#hiddenIcons.clear();
@@ -3943,6 +4993,9 @@ export class XWindowManager extends EventTarget {
       atoms: new Map(),
       titlebarSlotMap: new Map(),
       pip: null,
+      ipc: null,
+      baseFrameless: false,
+      minimizedWithParent: false,
       teardowns: [],
       hooks: {
         resize: [],
@@ -3996,6 +5049,18 @@ export class XWindowManager extends EventTarget {
       popOut: (opts) => this.popOut(winId, opts),
       redock: () => this.redock(winId),
       isPoppedOut: () => this.isPoppedOut(winId),
+      moveToWorkspace: (index) => this.moveWindowToWorkspace(winId, index),
+      setSticky: (sticky) => this.setWindowSticky(winId, sticky),
+      setShaded: (shaded) => this.setShaded(winId, shaded),
+      toggleShade: () => this.toggleShade(winId),
+      setAlwaysOnTop: (enabled) => this.setAlwaysOnTop(winId, enabled),
+      setFloating: (floating) => this.setWindowFloating(winId, floating),
+      sendWindowMessage: (type, payload) =>
+        this.sendWindowMessage(winId, type, payload),
+      sendMessage: (type, payload) =>
+        this.sendWindowMessage(winId, type, payload),
+      attachIframeBridge: (iframeEl, opts) =>
+        this.attachIframeBridge(winId, iframeEl, opts),
       bindTelemetry: (key, element, opts) => {
         const unbind = this.bindTelemetry(key, element, opts);
         win.teardowns.push(unbind);
@@ -4058,6 +5123,18 @@ export class XWindowManager extends EventTarget {
       popOut: (opts) => this.popOut(winId, opts),
       redock: () => this.redock(winId),
       isPoppedOut: () => this.isPoppedOut(winId),
+      moveToWorkspace: (index) => this.moveWindowToWorkspace(winId, index),
+      setSticky: (sticky) => this.setWindowSticky(winId, sticky),
+      setShaded: (shaded) => this.setShaded(winId, shaded),
+      toggleShade: () => this.toggleShade(winId),
+      setAlwaysOnTop: (enabled) => this.setAlwaysOnTop(winId, enabled),
+      setFloating: (floating) => this.setWindowFloating(winId, floating),
+      sendWindowMessage: (type, payload) =>
+        this.sendWindowMessage(winId, type, payload),
+      sendMessage: (type, payload) =>
+        this.sendWindowMessage(winId, type, payload),
+      attachIframeBridge: (iframeEl, opts) =>
+        this.attachIframeBridge(winId, iframeEl, opts),
     };
   }
 
@@ -4115,60 +5192,78 @@ export class XWindowManager extends EventTarget {
   }
 
   #attachWindowInteractions(win) {
-    const { el, header, dragHandle, state, ac } = win;
+    const { el, header, dragHandle, state } = win;
+    const onWin = (target, type, fn, opts) => {
+      target.addEventListener(type, fn, opts);
+      win.teardowns.push(() => target.removeEventListener(type, fn, opts));
+    };
 
-    el.addEventListener(
+    onWin(
+      el,
       'pointerdown',
       () => {
         if (this.#focusedId !== state.id) {
           this.focus(state.id);
         }
       },
-      { capture: true, signal: ac.signal }
+      true
     );
 
-    header.addEventListener(
-      'click',
-      (e) => {
-        const btn = e.target.closest('[data-act]');
-        if (!btn) return;
-        const act = btn.dataset.act;
-        if (act === 'popout') {
-          if (this.isPoppedOut(state.id)) {
-            this.redock(state.id);
-          } else if (this.canPopOut()) {
-            void this.popOut(state.id).catch(() => {});
-          }
-        } else if (act === 'min') {
-          this.setMode(state.id, 'minimized');
-        } else if (act === 'max') {
-          this.toggleMaximize(state.id);
-        } else if (act === 'close') {
-          this.close(state.id);
-        } else if (act === 'move') {
-          if (this.#skipNextHandleClick) {
-            this.#skipNextHandleClick = false;
-            return;
-          }
-          this.#toggleDockMenu(win, e.detail === 0);
+    onWin(header, 'click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === 'popout') {
+        if (this.isPoppedOut(state.id)) {
+          this.redock(state.id);
+        } else if (this.canPopOut()) {
+          void this.popOut(state.id).catch(() => {});
         }
-      },
-      { signal: ac.signal }
-    );
-
-    header.addEventListener(
-      'dblclick',
-      (e) => {
-        if (e.target.closest('[data-act], [data-xwm-slot]')) return;
+      } else if (act === 'min') {
+        this.setMode(state.id, 'minimized');
+      } else if (act === 'max') {
         this.toggleMaximize(state.id);
-      },
-      { signal: ac.signal }
-    );
+      } else if (act === 'close') {
+        this.close(state.id);
+      } else if (act === 'move') {
+        if (this.#skipNextHandleClick) {
+          this.#skipNextHandleClick = false;
+          return;
+        }
+        this.#toggleDockMenu(win, e.detail === 0);
+      }
+    });
+
+    let middleToggledOnDown = false;
+    onWin(header, 'pointerdown', (e) => {
+      if (e.button !== 1) return;
+      if (e.target.closest('[data-act], [data-xwm-slot]')) return;
+      e.preventDefault();
+      middleToggledOnDown = true;
+      this.toggleShade(state.id);
+      Promise.resolve().then(() => {
+        middleToggledOnDown = false;
+      });
+    });
+
+    onWin(header, 'auxclick', (e) => {
+      if (e.button !== 1) return;
+      if (e.target.closest('[data-act], [data-xwm-slot]')) return;
+      e.preventDefault();
+      if (middleToggledOnDown) {
+        middleToggledOnDown = false;
+        return;
+      }
+      this.toggleShade(state.id);
+    });
+
+    onWin(header, 'dblclick', (e) => {
+      if (e.target.closest('[data-act], [data-xwm-slot]')) return;
+      this.toggleMaximize(state.id);
+    });
 
     if (dragHandle) {
-      dragHandle.addEventListener(
-        'keydown',
-        (e) => {
+      onWin(dragHandle, 'keydown', (e) => {
           if (
             e.key !== 'ArrowLeft' &&
             e.key !== 'ArrowRight' &&
@@ -4232,169 +5327,46 @@ export class XWindowManager extends EventTarget {
             this.#announce(`${state.title} moved ${dirLabel}`);
             this.saveLayout();
           }
-        },
-        { signal: ac.signal }
-      );
+        });
     }
 
     // Drag via OS Pointer Capture + cached workspace bounds + latest-coord RAF
-    header.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (e.button !== 0 || !win.app.draggable) return;
-        const interactive = e.target.closest(
-          'button, input, select, textarea, a, [data-act], [data-xwm-slot]'
-        );
-        const startedOnHandle = Boolean(
-          dragHandle &&
-            (e.target === dragHandle || dragHandle.contains(e.target))
-        );
-        if (interactive && !startedOnHandle) return;
-        if (state.mode === 'maximized') {
-          if (startedOnHandle) {
-            this.#skipNextHandleClick = false;
-          }
-          return;
+    onWin(header, 'pointerdown', (e) => {
+      if (e.button !== 0 || !win.app.draggable) return;
+      const interactive = e.target.closest(
+        'button, input, select, textarea, a, [data-act], [data-xwm-slot]'
+      );
+      const startedOnHandle = Boolean(
+        dragHandle &&
+          (e.target === dragHandle || dragHandle.contains(e.target))
+      );
+      if (interactive && !startedOnHandle) return;
+      if (state.mode === 'maximized') {
+        if (startedOnHandle) {
+          this.#skipNextHandleClick = false;
         }
+        return;
+      }
 
-        const captureEl = startedOnHandle ? dragHandle : header;
-        captureEl.setPointerCapture?.(e.pointerId);
-        this.#syncBounds();
+      const captureEl = startedOnHandle ? dragHandle : header;
+      this.#beginPointerDrag(win, e, captureEl, startedOnHandle);
+    });
 
-        const startX = e.clientX;
-        const startY = e.clientY;
-        const origX = state.x;
-        const origY = state.y;
-
-        let latestX = startX;
-        let latestY = startY;
-        let rafId = 0;
-        let didDrag = false;
-        let dirty = false;
-        let finished = false;
-
-        const commitDrag = () => {
-          rafId = 0;
-          if (!dirty) return;
-          dirty = false;
-          const clamped = this.#clampRect(
-            {
-              x: origX + (latestX - startX),
-              y: origY + (latestY - startY),
-              w: state.w,
-              h: state.h,
-            },
-            win.app
-          );
-          if (clamped.x !== state.x || clamped.y !== state.y) {
-            state.x = clamped.x;
-            state.y = clamped.y;
-            this.#applyGeometry(win);
-          }
-        };
-
-        const cleanup = (fromPointerUp = false) => {
-          if (finished) return;
-          finished = true;
-          if (win.cancelInteraction === cancelMidDrag) {
-            win.cancelInteraction = null;
-          }
-
-          captureEl.removeEventListener('pointermove', onMove);
-          captureEl.removeEventListener('pointerup', onUp);
-          captureEl.removeEventListener('pointercancel', onCancel);
-          captureEl.removeEventListener('lostpointercapture', onLost);
-
-          if (rafId) {
-            cancelAnimationFrame(rafId);
-            rafId = 0;
-          }
-          if (didDrag) {
-            commitDrag();
-            state.restoreRect = {
-              x: state.x,
-              y: state.y,
-              w: state.w,
-              h: state.h,
-            };
-            el.classList.remove('is-dragging');
-            this.#workspace.classList.remove('is-interacting');
-            this.#recordAppRect(win);
-            this.#emit('window:move', {
-              winId: state.id,
-              appId: state.appId,
-              rect: { x: state.x, y: state.y, w: state.w, h: state.h },
-            });
-            this.saveLayout();
-            if (startedOnHandle) {
-              this.#skipNextHandleClick = true;
-            }
-          } else if (startedOnHandle && fromPointerUp) {
-            this.#skipNextHandleClick = true;
-            this.#toggleDockMenu(win, false);
-          }
-        };
-
-        const onMove = (ev) => {
-          if (
-            ev.buttons === 0 ||
-            (captureEl.hasPointerCapture &&
-              !captureEl.hasPointerCapture(ev.pointerId))
-          ) {
-            cleanup(false);
-            return;
-          }
-          latestX = ev.clientX;
-          latestY = ev.clientY;
-
-          if (!didDrag) {
-            if (Math.hypot(latestX - startX, latestY - startY) < 4) {
-              return;
-            }
-            didDrag = true;
-            this.#closeDockMenu();
-            this.#setTrayMenuOpen(false);
-            this.closeContextMenu(false);
-            el.classList.add('is-dragging');
-            this.#workspace.classList.add('is-interacting');
-          }
-
-          dirty = true;
-          if (!rafId) {
-            rafId = requestAnimationFrame(commitDrag);
-          }
-        };
-
-        const onUp = (ev) => {
-          if (captureEl.hasPointerCapture?.(ev.pointerId)) {
-            captureEl.releasePointerCapture(ev.pointerId);
-          }
-          cleanup(true);
-        };
-
-        const onCancel = (ev) => {
-          if (captureEl.hasPointerCapture?.(ev.pointerId)) {
-            captureEl.releasePointerCapture(ev.pointerId);
-          }
-          cleanup(false);
-        };
-
-        const onLost = () => cleanup(false);
-        const cancelMidDrag = () => cleanup(false);
-        win.cancelInteraction = cancelMidDrag;
-
-        captureEl.addEventListener('pointermove', onMove);
-        captureEl.addEventListener('pointerup', onUp);
-        captureEl.addEventListener('pointercancel', onCancel);
-        captureEl.addEventListener('lostpointercapture', onLost);
-      },
-      { signal: ac.signal }
-    );
+    onWin(win.body, 'pointerdown', (e) => {
+      if (e.button !== 0 || !win.app.draggable || state.mode === 'maximized') {
+        return;
+      }
+      const dragTarget = e.target.closest?.('[data-xwm-custom-drag]');
+      if (!dragTarget) return;
+      const innerInteractive = e.target.closest?.(
+        'button, input, select, textarea, a, [data-act]'
+      );
+      if (innerInteractive && innerInteractive !== dragTarget) return;
+      this.#beginPointerDrag(win, e, dragTarget, false);
+    });
 
     // 8-Direction Resize via OS Pointer Capture + cached workspace bounds + latest-coord RAF
-    el.addEventListener(
-      'pointerdown',
-      (e) => {
+    onWin(el, 'pointerdown', (e) => {
         const handle = e.target.closest('.xwm-resize');
         if (
           !handle ||
@@ -4552,9 +5524,7 @@ export class XWindowManager extends EventTarget {
         handle.addEventListener('pointerup', onUp);
         handle.addEventListener('pointercancel', onCancel);
         handle.addEventListener('lostpointercapture', onLost);
-      },
-      { signal: ac.signal }
-    );
+      });
   }
 
   #toggleDockMenu(win, focusFirst = false) {
@@ -4848,6 +5818,9 @@ export class XWindowManager extends EventTarget {
     let top = null;
     for (const win of this.#windows.values()) {
       if (win.state.mode === 'minimized') continue;
+      if (!win.state.sticky && win.state.workspace !== this.#activeWorkspace) {
+        continue;
+      }
       if (!top || win.state.zIndex > top.state.zIndex) {
         top = win;
       }
@@ -4856,14 +5829,340 @@ export class XWindowManager extends EventTarget {
   }
 
   #renormalizeZStack() {
-    const ordered = [...this.#windows.values()].sort(
-      (a, b) => a.state.zIndex - b.state.zIndex
-    );
-    ordered.forEach((win, idx) => {
+    const normalWins = [];
+    const aboveWins = [];
+    for (const win of this.#windows.values()) {
+      if (win.state.alwaysOnTop) {
+        aboveWins.push(win);
+      } else {
+        normalWins.push(win);
+      }
+    }
+    normalWins.sort((a, b) => a.state.zIndex - b.state.zIndex);
+    aboveWins.sort((a, b) => a.state.zIndex - b.state.zIndex);
+
+    normalWins.forEach((win, idx) => {
       win.state.zIndex = 10 + idx;
       win.el.style.zIndex = String(win.state.zIndex);
     });
-    this.#topZ = 10 + ordered.length;
+    aboveWins.forEach((win, idx) => {
+      win.state.zIndex = 1000 + idx;
+      win.el.style.zIndex = String(win.state.zIndex);
+    });
+
+    this.#topZ = 10 + normalWins.length;
+    this.#topAboveZ = 1000 + aboveWins.length;
+  }
+
+  #syncWorkspaceLabels() {
+    const nextLabels = [];
+    for (let i = 0; i < this.#workspaceCount; i++) {
+      const existing = this.#workspaceLabels[i];
+      nextLabels.push(
+        typeof existing === 'string' && existing.trim()
+          ? existing.trim()
+          : String(i + 1)
+      );
+    }
+    this.#workspaceLabels = nextLabels;
+  }
+
+  #setupPager() {
+    if (!this.#panel) return;
+    const doc = this.#panel.ownerDocument || globalThis.document;
+    const existing = this.#panel.querySelector?.('[data-xwm-pager]') || null;
+    if (existing) {
+      this.#pagerEl = existing;
+      return;
+    }
+    const pager = doc.createElement('div');
+    pager.className = 'xwm-pager';
+    pager.dataset.xwmPager = '';
+    pager.setAttribute('role', 'tablist');
+    pager.setAttribute('aria-label', 'Workspaces');
+    pager.hidden = true;
+    const insertBeforeEl = this.#taskbar || this.#tray || null;
+    this.#panel.insertBefore(pager, insertBeforeEl);
+    this.#pagerEl = pager;
+  }
+
+  #renderPager() {
+    if (!this.#panel || !this.#pagerEl) return;
+    const visible = this.#showPager;
+    this.#pagerEl.hidden = !visible;
+    if (visible) {
+      this.#panel.dataset.xwmHasPager = '';
+    } else {
+      delete this.#panel.dataset.xwmHasPager;
+      this.#pagerEl.replaceChildren();
+      return;
+    }
+
+    const doc = this.#pagerEl.ownerDocument || globalThis.document;
+    const occupied = new Set();
+    for (const win of this.#windows.values()) {
+      occupied.add(win.state.workspace);
+    }
+
+    const buttons = [];
+    for (let i = 0; i < this.#workspaceCount; i++) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xwm-ws-btn';
+      btn.dataset.xwmWsBtn = String(i);
+      btn.setAttribute('role', 'tab');
+      const selected = i === this.#activeWorkspace;
+      btn.setAttribute('aria-selected', String(selected));
+      btn.setAttribute('aria-label', `Workspace ${this.#workspaceLabels[i] || i + 1}`);
+      if (occupied.has(i)) {
+        btn.dataset.hasWindows = 'true';
+      }
+      btn.textContent = this.#workspaceLabels[i] || String(i + 1);
+      btn.addEventListener('click', () => this.switchWorkspace(i));
+      buttons.push(btn);
+    }
+    this.#pagerEl.replaceChildren(...buttons);
+  }
+
+  #syncWorkspaceVisibility() {
+    for (const win of this.#windows.values()) {
+      const visible =
+        win.state.sticky || win.state.workspace === this.#activeWorkspace;
+      if (visible) {
+        delete win.el.dataset.xwmWsHidden;
+      } else {
+        win.el.dataset.xwmWsHidden = '';
+      }
+      if (win.taskbarPill) {
+        win.taskbarPill.hidden = this.#filterTaskbar && !visible;
+        if (!this.#filterTaskbar && this.#workspaceCount > 1) {
+          win.taskbarPill.dataset.xwmWs = win.state.sticky
+            ? '*'
+            : String(win.state.workspace + 1);
+        } else {
+          delete win.taskbarPill.dataset.xwmWs;
+        }
+      }
+    }
+  }
+
+  #syncMotifFrameless(win) {
+    if (!win) return;
+    let frameless = Boolean(win.baseFrameless);
+    if (win.atoms.has(MOTIF_HINTS_ATOM)) {
+      const hints = win.atoms.get(MOTIF_HINTS_ATOM)?.value;
+      if (hints === false) {
+        frameless = true;
+      } else if (hints && typeof hints === 'object' && 'decorations' in hints) {
+        frameless = hints.decorations === false ? true : Boolean(win.baseFrameless);
+      }
+    }
+    win.state.frameless = frameless;
+    if (frameless) {
+      win.el.dataset.frameless = 'true';
+    } else {
+      delete win.el.dataset.frameless;
+    }
+  }
+
+  #collectTransientDescendantInstances(parentWinId) {
+    const out = [];
+    const queue = [parentWinId];
+    const visited = new Set([parentWinId]);
+    while (queue.length > 0) {
+      const curId = queue.shift();
+      for (const child of this.#windows.values()) {
+        if (
+          child.state.transientFor !== curId ||
+          visited.has(child.state.id)
+        ) {
+          continue;
+        }
+        visited.add(child.state.id);
+        out.push(child);
+        queue.push(child.state.id);
+      }
+    }
+    return out;
+  }
+
+  #raiseTransientDescendants(parentWin) {
+    const descendants = this.#collectTransientDescendantInstances(
+      parentWin.state.id
+    );
+    for (const child of descendants) {
+      if (child.state.mode === 'minimized') continue;
+      if (child.state.alwaysOnTop) {
+        if (this.#topAboveZ >= 1899) this.#renormalizeZStack();
+        child.state.zIndex = ++this.#topAboveZ;
+      } else {
+        if (this.#topZ >= 999) this.#renormalizeZStack();
+        child.state.zIndex = ++this.#topZ;
+      }
+      child.el.style.zIndex = String(child.state.zIndex);
+    }
+  }
+
+  #sortSavedEntriesParentFirst(entries) {
+    const baseSorted = [...entries].sort(
+      (a, b) => (a?.zIndex ?? 0) - (b?.zIndex ?? 0)
+    );
+    const byId = new Map();
+    for (const entry of baseSorted) {
+      if (entry?.id) byId.set(entry.id, entry);
+    }
+    const ordered = [];
+    const visited = new Set();
+    const visit = (entry, stack = new Set()) => {
+      const id = entry?.id;
+      if (!entry || (id && visited.has(id))) return;
+      if (entry.transientFor && byId.has(entry.transientFor)) {
+        const parent = byId.get(entry.transientFor);
+        if (!stack.has(parent.id)) {
+          if (id) stack.add(id);
+          visit(parent, stack);
+        }
+      }
+      if (id) visited.add(id);
+      ordered.push(entry);
+    };
+    for (const entry of baseSorted) {
+      visit(entry);
+    }
+    return ordered;
+  }
+
+  #beginPointerDrag(win, e, captureEl, startedOnHandle) {
+    const { el, state } = win;
+    captureEl.setPointerCapture?.(e.pointerId);
+    this.#syncBounds();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = state.x;
+    const origY = state.y;
+
+    let latestX = startX;
+    let latestY = startY;
+    let rafId = 0;
+    let didDrag = false;
+    let dirty = false;
+    let finished = false;
+
+    const commitDrag = () => {
+      rafId = 0;
+      if (!dirty) return;
+      dirty = false;
+      const clamped = this.#clampRect(
+        {
+          x: origX + (latestX - startX),
+          y: origY + (latestY - startY),
+          w: state.w,
+          h: state.h,
+        },
+        win.app
+      );
+      if (clamped.x !== state.x || clamped.y !== state.y) {
+        state.x = clamped.x;
+        state.y = clamped.y;
+        this.#applyGeometry(win);
+      }
+    };
+
+    const cleanup = (fromPointerUp = false) => {
+      if (finished) return;
+      finished = true;
+      if (win.cancelInteraction === cancelMidDrag) {
+        win.cancelInteraction = null;
+      }
+
+      captureEl.removeEventListener('pointermove', onMove);
+      captureEl.removeEventListener('pointerup', onUp);
+      captureEl.removeEventListener('pointercancel', onCancel);
+      captureEl.removeEventListener('lostpointercapture', onLost);
+
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (didDrag) {
+        commitDrag();
+        state.restoreRect = {
+          x: state.x,
+          y: state.y,
+          w: state.w,
+          h: state.h,
+        };
+        el.classList.remove('is-dragging');
+        this.#workspace.classList.remove('is-interacting');
+        this.#recordAppRect(win);
+        this.#emit('window:move', {
+          winId: state.id,
+          appId: state.appId,
+          rect: { x: state.x, y: state.y, w: state.w, h: state.h },
+        });
+        this.saveLayout();
+        if (startedOnHandle) {
+          this.#skipNextHandleClick = true;
+        }
+      } else if (startedOnHandle && fromPointerUp) {
+        this.#skipNextHandleClick = true;
+        this.#toggleDockMenu(win, false);
+      }
+    };
+
+    const onMove = (ev) => {
+      if (
+        ev.buttons === 0 ||
+        (captureEl.hasPointerCapture &&
+          !captureEl.hasPointerCapture(ev.pointerId))
+      ) {
+        cleanup(false);
+        return;
+      }
+      latestX = ev.clientX;
+      latestY = ev.clientY;
+
+      if (!didDrag) {
+        if (Math.hypot(latestX - startX, latestY - startY) < 4) {
+          return;
+        }
+        didDrag = true;
+        this.#closeDockMenu();
+        this.#setTrayMenuOpen(false);
+        this.closeContextMenu(false);
+        el.classList.add('is-dragging');
+        this.#workspace.classList.add('is-interacting');
+      }
+
+      dirty = true;
+      if (!rafId) {
+        rafId = requestAnimationFrame(commitDrag);
+      }
+    };
+
+    const onUp = (ev) => {
+      if (captureEl.hasPointerCapture?.(ev.pointerId)) {
+        captureEl.releasePointerCapture(ev.pointerId);
+      }
+      cleanup(true);
+    };
+
+    const onCancel = (ev) => {
+      if (captureEl.hasPointerCapture?.(ev.pointerId)) {
+        captureEl.releasePointerCapture(ev.pointerId);
+      }
+      cleanup(false);
+    };
+
+    const onLost = () => cleanup(false);
+    const cancelMidDrag = () => cleanup(false);
+    win.cancelInteraction = cancelMidDrag;
+
+    captureEl.addEventListener('pointermove', onMove);
+    captureEl.addEventListener('pointerup', onUp);
+    captureEl.addEventListener('pointercancel', onCancel);
+    captureEl.addEventListener('lostpointercapture', onLost);
   }
 
   #renderStartMenu() {
@@ -5989,6 +7288,8 @@ export class XWindowManager extends EventTarget {
 
     const layoutActions = [
       { label: 'Tile Grid', run: () => this.tileWindows('grid') },
+      { label: 'Master-Stack', run: () => this.tileWindows('master-stack') },
+      { label: 'BSP Tile', run: () => this.tileWindows('bsp') },
       { label: 'Tile Horiz', run: () => this.tileWindows('horizontal') },
       { label: 'Tile Vert', run: () => this.tileWindows('vertical') },
       { label: 'Cascade', run: () => this.cascadeWindows() },
@@ -6000,6 +7301,23 @@ export class XWindowManager extends EventTarget {
       btn.textContent = act.label;
       btn.addEventListener('click', act.run);
       panelRow.appendChild(btn);
+    }
+
+    const tileModeButtons = new Map();
+    for (const [mId, mLabel] of [
+      ['floating', 'Auto-Tile: Off'],
+      ['grid', 'Auto-Tile: Grid'],
+      ['master-stack', 'Auto-Tile: Master'],
+      ['bsp', 'Auto-Tile: BSP'],
+    ]) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xwm-sys-btn';
+      btn.dataset.xwmTileMode = mId;
+      btn.textContent = mLabel;
+      btn.addEventListener('click', () => this.setTilingMode(mId));
+      panelRow.appendChild(btn);
+      tileModeButtons.set(mId, btn);
     }
     panelSec.appendChild(panelRow);
 
@@ -6087,6 +7405,11 @@ export class XWindowManager extends EventTarget {
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-pressed', String(active));
       }
+      for (const [mId, btn] of tileModeButtons) {
+        const active = mId === this.#tilingMode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
 
       if (curBg.color && /^#[0-9a-f]{6}$/i.test(curBg.color)) {
         colorInput.value = curBg.color;
@@ -6140,6 +7463,7 @@ export class XWindowManager extends EventTarget {
       this.on('panel:change', syncUi),
       this.on('background:change', syncUi),
       this.on('icons:change', syncUi),
+      this.on('layout:mode', syncUi),
     ];
     ctx.onDestroy(() => {
       for (const off of offs) off();
@@ -6547,6 +7871,16 @@ export class XWindowManager extends EventTarget {
         onSelect: () => this.tileWindows('grid'),
       },
       {
+        id: 'tile-master-stack',
+        label: 'Tile Master-Stack',
+        onSelect: () => this.tileWindows('master-stack'),
+      },
+      {
+        id: 'tile-bsp',
+        label: 'Tile BSP',
+        onSelect: () => this.tileWindows('bsp'),
+      },
+      {
         id: 'tile-horizontal',
         label: 'Tile Side-by-Side',
         onSelect: () => this.tileWindows('horizontal'),
@@ -6565,6 +7899,14 @@ export class XWindowManager extends EventTarget {
         id: 'minimize-all',
         label: 'Minimize All',
         onSelect: () => this.minimizeAll(),
+      },
+      {
+        id: 'autotile-cycle',
+        label: `Auto-Tile: ${this.#tilingMode}`,
+        onSelect: () => {
+          const seq = ['floating', 'grid', 'master-stack', 'bsp'];
+          this.setTilingMode(seq[(seq.indexOf(this.#tilingMode) + 1) % seq.length]);
+        },
       },
       { type: 'separator' },
       {
@@ -6652,6 +7994,16 @@ export class XWindowManager extends EventTarget {
         onSelect: () => this.tileWindows('grid'),
       },
       {
+        id: 'tile-master-stack',
+        label: 'Tile Master-Stack',
+        onSelect: () => this.tileWindows('master-stack'),
+      },
+      {
+        id: 'tile-bsp',
+        label: 'Tile BSP',
+        onSelect: () => this.tileWindows('bsp'),
+      },
+      {
         id: 'tile-horizontal',
         label: 'Tile Side-by-Side',
         onSelect: () => this.tileWindows('horizontal'),
@@ -6670,6 +8022,14 @@ export class XWindowManager extends EventTarget {
         id: 'minimize-all',
         label: 'Minimize All',
         onSelect: () => this.minimizeAll(),
+      },
+      {
+        id: 'autotile-cycle',
+        label: `Auto-Tile: ${this.#tilingMode}`,
+        onSelect: () => {
+          const seq = ['floating', 'grid', 'master-stack', 'bsp'];
+          this.setTilingMode(seq[(seq.indexOf(this.#tilingMode) + 1) % seq.length]);
+        },
       },
       { type: 'separator' },
       {
@@ -6826,6 +8186,47 @@ export class XWindowManager extends EventTarget {
     }
 
     items.push(
+      {
+        id: 'shade',
+        label: win.state.shaded ? 'Unshade Window' : 'Shade Window',
+        onSelect: () => this.toggleShade(winId),
+      },
+      {
+        id: 'always-on-top',
+        label: 'Always on Top',
+        role: 'menuitemradio',
+        checked: win.state.alwaysOnTop,
+        onSelect: () => this.setAlwaysOnTop(winId, !win.state.alwaysOnTop),
+      },
+      {
+        id: 'floating-toggle',
+        label: 'Floating (Exempt Auto-Tile)',
+        role: 'menuitemradio',
+        checked: win.state.floating,
+        onSelect: () => this.setWindowFloating(winId, !win.state.floating),
+      }
+    );
+
+    if (this.#workspaceCount > 1) {
+      items.push({
+        id: 'sticky-toggle',
+        label: 'Sticky (All Workspaces)',
+        role: 'menuitemradio',
+        checked: win.state.sticky,
+        onSelect: () => this.setWindowSticky(winId, !win.state.sticky),
+      });
+      for (let i = 0; i < this.#workspaceCount; i++) {
+        if (i === win.state.workspace) continue;
+        const label = this.#workspaceLabels[i] || String(i + 1);
+        items.push({
+          id: `move-ws-${i}`,
+          label: `Move to Workspace ${label}`,
+          onSelect: () => this.moveWindowToWorkspace(winId, i),
+        });
+      }
+    }
+
+    items.push(
       { type: 'separator' },
       {
         id: 'dock-left',
@@ -6921,70 +8322,512 @@ export class XWindowManager extends EventTarget {
         btn.style.setProperty('--xwm-icon-y', `${clampedIcon.y}px`);
       }
     }
+
+    if (this.#tilingMode !== 'floating') {
+      this.#autoRetile();
+    }
+  }
+
+  #getTileableWindows({ respectFloating = false } = {}) {
+    return [...this.#windows.values()].filter((w) => {
+      if (w.state.mode === 'minimized' || w.pip) return false;
+      if (w.state.transientFor) return false;
+      if (!w.state.sticky && w.state.workspace !== this.#activeWorkspace) {
+        return false;
+      }
+      if (respectFloating && w.state.floating) return false;
+      return true;
+    });
+  }
+
+  #orderTileWindows(visible, strategy) {
+    if (strategy !== 'master-stack' || visible.length <= 1) {
+      return visible;
+    }
+    const focused = this.#focusedId
+      ? visible.find((w) => w.state.id === this.#focusedId)
+      : null;
+    if (!focused || focused === visible[0]) {
+      return visible;
+    }
+    return [focused, ...visible.filter((w) => w !== focused)];
+  }
+
+  #computeTilingRects(count, strategy, bounds, { gap = 0, masterRatio = 0.55 } = {}) {
+    const bw = Math.max(this.#minWidth, Math.floor(bounds.width));
+    const bh = Math.max(this.#minHeight, Math.floor(bounds.height));
+    const g = Math.max(0, Math.round(gap));
+
+    if (count <= 0) return [];
+
+    if (strategy === 'master-stack') {
+      const usableW = Math.max(120, bw - 2 * g);
+      const usableH = Math.max(80, bh - 2 * g);
+      if (count === 1) {
+        return [{ x: g, y: g, w: usableW, h: usableH }];
+      }
+      const innerW = Math.max(120, usableW - g);
+      const masterW = Math.floor(innerW * clamp(masterRatio, 0.25, 0.8));
+      const stackW = innerW - masterW;
+      const stackX = g + masterW + g;
+      const m = count - 1;
+      const totalStackH = Math.max(80, usableH - (m - 1) * g);
+      const cellH = Math.floor(totalStackH / m);
+      const rects = [{ x: g, y: g, w: masterW, h: usableH }];
+      let curY = g;
+      for (let i = 0; i < m; i++) {
+        const isLast = i === m - 1;
+        const h = isLast ? g + usableH - curY : cellH;
+        rects.push({ x: stackX, y: curY, w: stackW, h });
+        curY += h + g;
+      }
+      return rects;
+    }
+
+    if (strategy === 'bsp') {
+      const rects = [];
+      let rem = {
+        x: g,
+        y: g,
+        w: Math.max(120, bw - 2 * g),
+        h: Math.max(80, bh - 2 * g),
+      };
+      for (let i = 0; i < count - 1; i++) {
+        if (rem.w >= rem.h) {
+          const leftW = Math.floor((rem.w - g) / 2);
+          const rightW = rem.w - g - leftW;
+          rects.push({ x: rem.x, y: rem.y, w: leftW, h: rem.h });
+          rem = { x: rem.x + leftW + g, y: rem.y, w: rightW, h: rem.h };
+        } else {
+          const topH = Math.floor((rem.h - g) / 2);
+          const bottomH = rem.h - g - topH;
+          rects.push({ x: rem.x, y: rem.y, w: rem.w, h: topH });
+          rem = { x: rem.x, y: rem.y + topH + g, w: rem.w, h: bottomH };
+        }
+      }
+      rects.push(rem);
+      return rects;
+    }
+
+    let cols;
+    let rows;
+    if (strategy === 'horizontal') {
+      cols = count;
+      rows = 1;
+    } else if (strategy === 'vertical') {
+      cols = 1;
+      rows = count;
+    } else {
+      cols = Math.ceil(Math.sqrt(count));
+      rows = Math.ceil(count / cols);
+    }
+
+    const usableW = Math.max(120, bw - (cols + 1) * g);
+    const usableH = Math.max(80, bh - (rows + 1) * g);
+    const cellW = Math.floor(usableW / cols);
+    const cellH = Math.floor(usableH / rows);
+    const rects = [];
+    for (let idx = 0; idx < count; idx++) {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = g + col * (cellW + g);
+      const y = g + row * (cellH + g);
+      const isLastCol = col === cols - 1 || idx === count - 1;
+      const isLastRow = row === rows - 1;
+      const w = isLastCol ? bw - g - x : cellW;
+      const h = isLastRow ? bh - g - y : cellH;
+      rects.push({ x, y, w, h });
+    }
+    return rects;
+  }
+
+  #autoRetile() {
+    if (this.#destroyed || this.#tilingMode === 'floating' || this.#suppressAutoTile) {
+      return;
+    }
+    this.tileWindows(this.#tilingMode, {
+      gap: this.#tilingGap,
+      masterRatio: this.#masterRatio,
+      respectFloating: true,
+    });
+  }
+
+  #registerDefaultShortcuts() {
+    if (!this.#shortcutsEnabled) return;
+    const cfg = this.#shortcutsConfig || {};
+
+    this.registerShortcut(
+      'Alt+Tab',
+      (ev, ctx) => this.#handleAltTab(ev, ctx, 1),
+      { description: 'Cycle open windows forward (MRU)', allowInInputs: true }
+    );
+    this.registerShortcut(
+      'Alt+Shift+Tab',
+      (ev, ctx) => this.#handleAltTab(ev, ctx, -1),
+      { description: 'Cycle open windows backward (MRU)', allowInInputs: true }
+    );
+    this.registerShortcut(
+      'Alt+ArrowLeft',
+      (_ev, { focusedWinId }) => {
+        if (focusedWinId) this.snapWindow(focusedWinId, 'left');
+      },
+      { description: 'Dock focused window left' }
+    );
+    this.registerShortcut(
+      'Alt+ArrowRight',
+      (_ev, { focusedWinId }) => {
+        if (focusedWinId) this.snapWindow(focusedWinId, 'right');
+      },
+      { description: 'Dock focused window right' }
+    );
+    this.registerShortcut(
+      'Alt+ArrowUp',
+      (_ev, { focusedWinId }) => {
+        if (focusedWinId) this.setMode(focusedWinId, 'maximized');
+      },
+      { description: 'Maximize focused window' }
+    );
+    this.registerShortcut(
+      'Alt+ArrowDown',
+      (_ev, { focusedWinId }) => {
+        if (!focusedWinId) return;
+        const win = this.#windows.get(focusedWinId);
+        if (win?.state.mode === 'maximized') {
+          this.setMode(focusedWinId, 'normal');
+        } else {
+          this.snapWindow(focusedWinId, 'bottom');
+        }
+      },
+      { description: 'Restore or dock focused window bottom' }
+    );
+
+    for (let n = 1; n <= 9; n++) {
+      const wsIndex = n - 1;
+      this.registerShortcut(
+        `Alt+${n}`,
+        () => {
+          if (this.#workspaceCount > 1 && wsIndex < this.#workspaceCount) {
+            this.switchWorkspace(wsIndex);
+          }
+        },
+        { description: `Switch to workspace ${n}` }
+      );
+      this.registerShortcut(
+        `Alt+Shift+${n}`,
+        (_ev, { focusedWinId }) => {
+          if (
+            this.#workspaceCount > 1 &&
+            wsIndex < this.#workspaceCount &&
+            focusedWinId
+          ) {
+            this.moveWindowToWorkspace(focusedWinId, wsIndex);
+          }
+        },
+        { description: `Move focused window to workspace ${n}` }
+      );
+    }
+
+    if (cfg.closeShortcut === true) {
+      this.registerShortcut(
+        'Alt+W',
+        (_ev, { focusedWinId }) => {
+          if (focusedWinId) this.close(focusedWinId);
+        },
+        { description: 'Close focused window' }
+      );
+    }
+  }
+
+  #getRegisteredShortcutCombos() {
+    return [...this.#shortcuts.keys()];
+  }
+
+  #getShortcutPolicyMap() {
+    const map = {};
+    for (const [combo, list] of this.#shortcuts.entries()) {
+      map[combo] = { allowInInputs: list.some((e) => e.allowInInputs) };
+    }
+    return map;
+  }
+
+  #broadcastShortcutsSync() {
+    const shortcuts = this.#getRegisteredShortcutCombos();
+    const shortcutPolicies = this.#getShortcutPolicyMap();
+    for (const win of this.#windows.values()) {
+      if (!win.ipc) continue;
+      this.sendWindowMessage(win.state.id, 'xwm:shortcuts-sync', {
+        shortcuts,
+        shortcutPolicies,
+      });
+    }
+  }
+
+  #dispatchShortcut(normalizedCombo, rawEvent, meta = {}) {
+    if (!this.#shortcutsEnabled || this.#destroyed || !normalizedCombo) {
+      return false;
+    }
+    const list = this.#shortcuts.get(normalizedCombo);
+    if (!list || list.length === 0) return false;
+
+    const inInput = Boolean(meta.inInput);
+    const eligible = list.filter(
+      (entry) => !inInput || entry.allowInInputs || normalizedCombo === 'Escape'
+    );
+    if (eligible.length === 0) return false;
+
+    const focusedWinId = this.#focusedId || meta.winId || null;
+    const context = {
+      wm: this,
+      focusedWinId,
+      focusedHandle: focusedWinId ? this.getWindow(focusedWinId) : null,
+      combo: normalizedCombo,
+      fromIframe: Boolean(meta.fromIframe),
+    };
+
+    for (const entry of eligible) {
+      const handled = entry.handler(rawEvent || null, context);
+      if (handled !== false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #getSwitcherCandidates() {
+    const seen = new Set();
+    const visible = [];
+    for (const id of this.#mruOrder) {
+      const win = this.#windows.get(id);
+      if (!win) continue;
+      if (!win.state.sticky && win.state.workspace !== this.#activeWorkspace) {
+        continue;
+      }
+      seen.add(id);
+      visible.push(win);
+    }
+    for (const win of this.#windows.values()) {
+      if (seen.has(win.state.id)) continue;
+      if (!win.state.sticky && win.state.workspace !== this.#activeWorkspace) {
+        continue;
+      }
+      visible.push(win);
+    }
+    return visible;
+  }
+
+  #handleAltTab(rawEvent, ctx, dir) {
+    const candidates = this.#getSwitcherCandidates();
+    if (candidates.length === 0) return true;
+
+    if (!rawEvent || ctx.fromIframe) {
+      const nextIdx =
+        candidates.length === 1
+          ? 0
+          : dir > 0
+            ? 1
+            : candidates.length - 1;
+      const target = candidates[nextIdx];
+      if (target) {
+        if (target.state.mode === 'minimized') {
+          this.setMode(target.state.id, target.state.prevMode || 'normal');
+        }
+        this.focus(target.state.id);
+      }
+      return true;
+    }
+
+    if (!this.#switcherState) {
+      const initialIdx =
+        candidates.length === 1
+          ? 0
+          : dir > 0
+            ? 1
+            : candidates.length - 1;
+      this.#switcherState = {
+        candidates,
+        index: initialIdx,
+      };
+    } else {
+      const total = this.#switcherState.candidates.length;
+      if (total > 0) {
+        this.#switcherState.index =
+          (this.#switcherState.index + dir + total) % total;
+      }
+    }
+
+    this.#renderSwitcherHud();
+    return true;
+  }
+
+  #renderSwitcherHud() {
+    if (!this.#switcherState) return;
+    const doc = this.#root.ownerDocument || globalThis.document;
+    if (!this.#switcherEl) {
+      const el = doc.createElement('div');
+      el.className = 'xwm-switcher';
+      el.dataset.xwmSwitcher = '';
+      el.setAttribute('role', 'listbox');
+      el.setAttribute('aria-label', 'Switch window');
+      this.#root.appendChild(el);
+      this.#switcherEl = el;
+    }
+
+    const { candidates, index } = this.#switcherState;
+    const nodes = candidates.map((win, i) => {
+      const item = doc.createElement('div');
+      item.className =
+        i === index ? 'xwm-switcher-item is-selected' : 'xwm-switcher-item';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(i === index));
+      item.dataset.xwmSwitcherWin = win.state.id;
+      const suffix = win.state.mode === 'minimized' ? ' [MIN]' : '';
+      item.textContent = `${win.state.title}${suffix}`;
+      return item;
+    });
+
+    this.#switcherEl.replaceChildren(...nodes);
+  }
+
+  #closeSwitcher(commit) {
+    if (!this.#switcherState) return;
+    const { candidates, index } = this.#switcherState;
+    const selected = commit ? candidates[index] : null;
+    this.#switcherState = null;
+    if (this.#switcherEl) {
+      this.#switcherEl.remove();
+      this.#switcherEl = null;
+    }
+    if (selected && this.#windows.has(selected.state.id)) {
+      if (selected.state.mode === 'minimized') {
+        this.setMode(selected.state.id, selected.state.prevMode || 'normal');
+      }
+      this.focus(selected.state.id);
+    }
+  }
+
+  #handleIpcMessage(win, data) {
+    if (!win || !data || typeof data !== 'object') return;
+    const type = typeof data.type === 'string' ? data.type : '';
+    if (!type) return;
+
+    const winId = win.state.id;
+
+    if (type === 'xwm:frame-nav') {
+      win.ipc?.onNavigate?.(data);
+      if (
+        win.ipc?.syncTitle &&
+        typeof data.title === 'string' &&
+        data.title.trim()
+      ) {
+        this.setTitle(winId, data.title.trim());
+      }
+      return;
+    }
+
+    if (type === 'xwm:title') {
+      if (typeof data.title === 'string' && data.title.trim()) {
+        this.setTitle(winId, data.title.trim());
+      }
+      return;
+    }
+
+    if (type === 'xwm:focus') {
+      if (win.state.mode !== 'minimized') {
+        this.focus(winId);
+      }
+      return;
+    }
+
+    if (type === 'xwm:key') {
+      const combo =
+        typeof data.combo === 'string'
+          ? normalizeShortcutCombo(data.combo)
+          : eventToShortcutCombo(data);
+      if (combo) {
+        this.#dispatchShortcut(combo, null, {
+          fromIframe: true,
+          winId,
+          inInput: Boolean(data.inInput),
+        });
+      }
+      return;
+    }
+
+    if (type === 'xwm:atom') {
+      if (!win.ipc?.allowIframeAtoms) return;
+      if (typeof data.key === 'string' && data.key) {
+        this.setAtom(winId, data.key, data.value, {
+          persist: Boolean(data.persist),
+        });
+      }
+      return;
+    }
+
+    win.ipc?.onMessage?.(type, data);
+    if (
+      type === 'xwm:frame-error' ||
+      type === 'xwm:telemetry-error' ||
+      type === 'xwm:ipc-custom' ||
+      data.channel === 'xwm:ipc'
+    ) {
+      this.#emit('window:ipc', {
+        winId,
+        appId: win.state.appId,
+        type,
+        payload: 'payload' in data ? data.payload : data,
+      });
+    }
   }
 
   #initGlobalEvents() {
     const doc = this.#root.ownerDocument || globalThis.document;
-    const sig = this.#ac.signal;
+    const onGlobal = (target, type, fn) => {
+      target.addEventListener(type, fn);
+      this.#customTeardowns.push(() => target.removeEventListener(type, fn));
+    };
 
     if (this.#startBtn && this.#startMenu) {
-      this.#startBtn.addEventListener(
-        'click',
-        () => {
-          this.#setStartMenuOpen(this.#startMenu.hidden, false);
-        },
-        { signal: sig }
-      );
+      onGlobal(this.#startBtn, 'click', () => {
+        this.#setStartMenuOpen(this.#startMenu.hidden, false);
+      });
 
-      this.#startMenu.addEventListener(
-        'keydown',
-        (e) => {
-          const items = [...this.#startMenu.querySelectorAll('.xwm-start-item')];
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            this.#setStartMenuOpen(false);
-            this.#startBtn?.focus();
-            return;
-          }
-          if (items.length === 0) return;
-          const idx = items.indexOf(doc.activeElement);
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            items[(idx + 1) % items.length]?.focus();
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            items[(idx - 1 + items.length) % items.length]?.focus();
-          } else if (e.key === 'Home') {
-            e.preventDefault();
-            items[0]?.focus();
-          } else if (e.key === 'End') {
-            e.preventDefault();
-            items[items.length - 1]?.focus();
-          }
-        },
-        { signal: sig }
-      );
+      onGlobal(this.#startMenu, 'keydown', (e) => {
+        const items = [...this.#startMenu.querySelectorAll('.xwm-start-item')];
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.#setStartMenuOpen(false);
+          this.#startBtn?.focus();
+          return;
+        }
+        if (items.length === 0) return;
+        const idx = items.indexOf(doc.activeElement);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          items[(idx + 1) % items.length]?.focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          items[(idx - 1 + items.length) % items.length]?.focus();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          items[0]?.focus();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          items[items.length - 1]?.focus();
+        }
+      });
     }
 
     if (this.#trayMenuBtn && this.#trayMenu) {
-      this.#trayMenuBtn.addEventListener(
-        'click',
-        () => {
-          this.#setTrayMenuOpen(this.#trayMenu.hidden, false);
-        },
-        { signal: sig }
-      );
+      onGlobal(this.#trayMenuBtn, 'click', () => {
+        this.#setTrayMenuOpen(this.#trayMenu.hidden, false);
+      });
 
-      this.#trayMenu.addEventListener(
-        'keydown',
-        (e) => {
-          this.#handleMenuKeydown(e, this.#trayMenu, () => {
-            this.#setTrayMenuOpen(false);
-            this.#trayMenuBtn?.focus();
-          });
-        },
-        { signal: sig }
-      );
+      onGlobal(this.#trayMenu, 'keydown', (e) => {
+        this.#handleMenuKeydown(e, this.#trayMenu, () => {
+          this.#setTrayMenuOpen(false);
+          this.#trayMenuBtn?.focus();
+        });
+      });
     }
 
     if (typeof globalThis.ResizeObserver === 'function') {
@@ -6994,44 +8837,77 @@ export class XWindowManager extends EventTarget {
       });
       this.#resizeObserver.observe(this.#workspace);
     } else if (typeof globalThis.addEventListener === 'function') {
-      globalThis.addEventListener(
-        'resize',
-        () => {
-          this.closeContextMenu(false);
-          this.#handleWorkspaceResize();
-        },
-        { signal: sig }
-      );
+      onGlobal(globalThis, 'resize', () => {
+        this.closeContextMenu(false);
+        this.#handleWorkspaceResize();
+      });
     }
 
     if (typeof globalThis.addEventListener === 'function') {
-      globalThis.addEventListener(
-        'pagehide',
-        () => {
-          if (this.#pendingSave) {
-            if (this.#saveTimer !== null) {
-              clearTimeout(this.#saveTimer);
-              this.#saveTimer = null;
-            }
-            this.#flushSave();
+      onGlobal(globalThis, 'pagehide', () => {
+        if (this.#pendingSave) {
+          if (this.#saveTimer !== null) {
+            clearTimeout(this.#saveTimer);
+            this.#saveTimer = null;
           }
-        },
-        { signal: sig }
-      );
+          this.#flushSave();
+        }
+      });
 
-      globalThis.addEventListener(
-        'blur',
-        () => {
-          this.closeContextMenu(false);
-          this.#setTrayMenuOpen(false);
-        },
-        { signal: sig }
-      );
+      onGlobal(globalThis, 'blur', () => {
+        this.#closeSwitcher(false);
+        this.closeContextMenu(false);
+        this.#setTrayMenuOpen(false);
+      });
+
+      onGlobal(globalThis, 'message', (ev) => {
+        if (this.#destroyed || !ev?.data || typeof ev.data !== 'object') {
+          return;
+        }
+        for (const win of this.#windows.values()) {
+          const iframeWin = win.ipc?.iframeEl?.contentWindow;
+          if (iframeWin && ev.source === iframeWin) {
+            this.#handleIpcMessage(win, ev.data);
+            break;
+          }
+        }
+      });
     }
 
-    this.#root.addEventListener(
-      'contextmenu',
-      (e) => {
+    if (doc) {
+      onGlobal(doc, 'keydown', (e) => {
+        if (this.#destroyed || !this.#shortcutsEnabled) return;
+        const combo = eventToShortcutCombo(e);
+        if (!combo) return;
+        if (this.#switcherState && combo === 'Escape') {
+          e.preventDefault();
+          this.#closeSwitcher(false);
+          return;
+        }
+        const target =
+          e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+        const inInput = isEditableTarget(target);
+        if (
+          this.#dispatchShortcut(combo, e, {
+            fromIframe: false,
+            winId: this.#focusedId,
+            inInput,
+          })
+        ) {
+          e.preventDefault();
+        }
+      });
+
+      onGlobal(doc, 'keyup', (e) => {
+        if (!this.#switcherState) return;
+        if (e.key === 'Alt' || !e.altKey) {
+          e.preventDefault();
+          this.#closeSwitcher(true);
+        }
+      });
+    }
+
+    onGlobal(this.#root, 'contextmenu', (e) => {
         if (!this.#contextMenuEnabled || this.#destroyed) return;
         if (e.ctrlKey) {
           this.closeContextMenu(false);
@@ -7116,50 +8992,44 @@ export class XWindowManager extends EventTarget {
             kind: 'panel',
           });
         }
-      },
-      { signal: sig }
-    );
+      });
 
     if (doc) {
-      doc.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (
-            this.#startMenu &&
-            !this.#startMenu.hidden &&
-            !this.#startMenu.contains(e.target) &&
-            (!this.#startBtn || !this.#startBtn.contains(e.target))
-          ) {
-            this.#setStartMenuOpen(false);
-          }
+      onGlobal(doc, 'pointerdown', (e) => {
+        if (
+          this.#startMenu &&
+          !this.#startMenu.hidden &&
+          !this.#startMenu.contains(e.target) &&
+          (!this.#startBtn || !this.#startBtn.contains(e.target))
+        ) {
+          this.#setStartMenuOpen(false);
+        }
 
-          if (
-            this.#trayMenu &&
-            !this.#trayMenu.hidden &&
-            !this.#trayMenu.contains(e.target) &&
-            (!this.#trayMenuBtn || !this.#trayMenuBtn.contains(e.target))
-          ) {
-            this.#setTrayMenuOpen(false);
-          }
+        if (
+          this.#trayMenu &&
+          !this.#trayMenu.hidden &&
+          !this.#trayMenu.contains(e.target) &&
+          (!this.#trayMenuBtn || !this.#trayMenuBtn.contains(e.target))
+        ) {
+          this.#setTrayMenuOpen(false);
+        }
 
-          if (
-            this.#contextMenuEl &&
-            !this.#contextMenuEl.contains(e.target)
-          ) {
-            this.closeContextMenu(false);
-          }
+        if (
+          this.#contextMenuEl &&
+          !this.#contextMenuEl.contains(e.target)
+        ) {
+          this.closeContextMenu(false);
+        }
 
-          if (
-            this.#openDockMenu &&
-            !this.#openDockMenu.menuEl.contains(e.target) &&
-            (!this.#openDockMenu.handleEl ||
-              !this.#openDockMenu.handleEl.contains(e.target))
-          ) {
-            this.#closeDockMenu();
-          }
-        },
-        { signal: sig }
-      );
+        if (
+          this.#openDockMenu &&
+          !this.#openDockMenu.menuEl.contains(e.target) &&
+          (!this.#openDockMenu.handleEl ||
+            !this.#openDockMenu.handleEl.contains(e.target))
+        ) {
+          this.#closeDockMenu();
+        }
+      });
     }
   }
 }
