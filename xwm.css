@@ -1,5 +1,5 @@
 /* xwm.css - Zero-Dependency X-Window Desktop Manager Stylesheet */
-/* @version 1.0.0 */
+/* @version 1.1.0 */
 
 @layer xwm {
   /* Scoped box-sizing reset inside XWM roots only */
@@ -335,6 +335,10 @@
     order: 2;
   }
 
+  .xwm-root[data-xwm-design="macos"] .xwm-titlebar-slots {
+    order: 1;
+  }
+
   .xwm-root[data-xwm-design="macos"] .xwm-title {
     text-align: center;
   }
@@ -352,6 +356,11 @@
   .xwm-root[data-xwm-design="macos"] .xwm-btn[data-act="max"] {
     order: 3;
     background: #27c93f;
+  }
+
+  .xwm-root[data-xwm-design="macos"] .xwm-btn[data-act="popout"] {
+    order: 4;
+    background: var(--xwm-accent);
   }
 
   .xwm-root[data-xwm-design="macos"] .xwm-btn {
@@ -563,7 +572,9 @@
 
   /* Viewport Lock (strictly scoped to fullscreen desktop shells; never 100vw) */
   html:has(.xwm-root[data-xwm-fullscreen]),
-  body:has(.xwm-root[data-xwm-fullscreen]) {
+  body:has(.xwm-root[data-xwm-fullscreen]),
+  html:has(.xwm-pip-root),
+  body:has(.xwm-pip-root) {
     margin: 0;
     padding: 0;
     width: 100%;
@@ -723,7 +734,7 @@
     height: var(--xwm-h);
     transform: translate3d(var(--xwm-x), var(--xwm-y), 0);
     display: grid;
-    grid-template-rows: var(--xwm-titlebar-h) 1fr;
+    grid-template-rows: var(--xwm-titlebar-h) fit-content(45%) 1fr;
     background: var(--xwm-bg-surface);
     border: var(--xwm-border-w) solid var(--xwm-border-subtle);
     border-radius: var(--xwm-radius);
@@ -756,6 +767,7 @@
 
   /* Titlebar & Chrome Controls */
   .xwm-titlebar {
+    grid-row: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -836,6 +848,28 @@
     text-overflow: ellipsis;
   }
 
+  .xwm-titlebar-slots {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    min-width: 0;
+    max-width: 55%;
+    overflow: hidden;
+  }
+
+  .xwm-titlebar-slots:empty {
+    display: none;
+  }
+
+  .xwm-titlebar-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    cursor: default;
+  }
+
   .xwm-controls {
     display: flex;
     align-items: center;
@@ -870,8 +904,28 @@
     color: var(--xwm-text-on-danger);
   }
 
+  /* Collapsible Chrome Drawer (outside isolated window body) */
+  .xwm-drawer {
+    grid-row: 2;
+    background: var(--xwm-bg-elevated);
+    border-bottom: 1px solid var(--xwm-border-subtle);
+    padding: 6px 8px;
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+    overflow: auto;
+    color: var(--xwm-text-primary);
+    scrollbar-color: var(--xwm-scrollbar-thumb) var(--xwm-scrollbar-track);
+    scrollbar-width: auto;
+  }
+
+  .xwm-drawer[hidden] {
+    display: none;
+  }
+
   /* Isolated Window Body & Container Queries */
   .xwm-body {
+    grid-row: 3;
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -888,6 +942,109 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+  }
+
+  /* Document PiP Pop-Out Workspace Placeholder & Floating Window Shell */
+  .xwm-popout-placeholder {
+    grid-row: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 16px;
+    min-width: 0;
+    min-height: 0;
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-muted);
+    font-family: var(--xwm-font-mono);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .xwm-popout-label {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--xwm-text-primary);
+  }
+
+  .xwm-popout-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .xwm-popout-btn,
+  .xwm-pip-redock {
+    min-height: 24px;
+    padding: 2px 10px;
+    border: 1px solid var(--xwm-border-subtle);
+    border-radius: var(--xwm-control-radius);
+    background: var(--xwm-bg-surface);
+    color: var(--xwm-text-primary);
+    font-family: var(--xwm-font-mono);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .xwm-popout-btn {
+    background: var(--xwm-bg-elevated);
+  }
+
+  .xwm-popout-btn:hover,
+  .xwm-pip-redock:hover {
+    border-color: var(--xwm-border-focus);
+  }
+
+  .xwm-root.xwm-pip-root {
+    grid-template-rows: var(--xwm-titlebar-h) 1fr;
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    background: var(--xwm-bg-surface);
+    border-radius: 0;
+  }
+
+  .xwm-pip-bar {
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 8px;
+    background: var(--xwm-bg-focused-bar);
+    color: var(--xwm-focused-title-color);
+    border-bottom: 1px solid var(--xwm-border-subtle);
+    min-width: 0;
+  }
+
+  .xwm-pip-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--xwm-title-font);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .xwm-pip-body {
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .xwm-pip-body > .xwm-body {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
   }
 
   /* Embedded Web App Toolbar & Iframe */
@@ -1680,12 +1837,19 @@
     }
 
     .xwm-window,
+    .xwm-drawer,
+    .xwm-popout-placeholder,
+    .xwm-popout-btn,
+    .xwm-pip-root,
+    .xwm-pip-bar,
+    .xwm-pip-redock,
     .xwm-panel,
     .xwm-start-menu,
     .xwm-tray-menu,
     .xwm-context-menu,
     .xwm-dock-menu,
     .xwm-btn,
+    .xwm-titlebar-slot,
     .xwm-start-btn,
     .xwm-panel-action,
     .xwm-tray-menu-btn,

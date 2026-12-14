@@ -13,6 +13,8 @@
 | **Design & Theme System** | 8 Designs (`industrial`, `classic`, `minimal`, `terminal`, `fluent`, `macos`, `retro-cde`, `nyancat`) × 3 Themes (`dark`, `light`, `high-contrast`) |
 | **Built-In System Apps** | Windows-style Start Menu with default **Settings** & **Application Manager** (add any URL with auto `<title>` + favicon) |
 | **Wildcard CORS & Frame Proxy** | Zero-dependency [`server.js`](./server.js) (`npm run serve`) enabling cross-domain sites inside XWM windows/iframes |
+| **V2 Host Extension Primitives** | Per-window X11-style Atoms (`_XWM_PERSIST_*`), Titlebar Slots, and Collapsible Chrome Drawers above `.xwm-body` |
+| **OS Pop-Out & Multi-Display** | Live-DOM `documentPictureInPicture` window detachment/redock with style sync + `getDisplays()` introspection |
 | **Security** | Zero `innerHTML` / `outerHTML` / `eval` sinks anywhere — 100% Trusted Types & strict-CSP safe |
 | **Human & Agent Ergonomics** | Dual initialization (`createDesktop` + Bring-Your-Own-DOM), [`xwm.d.ts`](./xwm.d.ts), [`llms.txt`](./llms.txt), `getSnapshot()` |
 
@@ -51,11 +53,11 @@ Load directly in any browser using an Import Map over HTTPS with SRI or pinned v
 
 ```html
 <meta name="color-scheme" content="dark light" />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xwmjs@1.0.0/xwm.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.css" />
 <script type="importmap">
   {
     "imports": {
-      "xwmjs": "https://cdn.jsdelivr.net/npm/xwmjs@1.0.0/xwm.js"
+      "xwmjs": "https://cdn.jsdelivr.net/npm/xwmjs@1.1.0/xwm.js"
     }
   }
 </script>
@@ -237,9 +239,12 @@ Browser automation and E2E agents can locate every shell part reliably without b
 | `[data-xwm-desktop-icon="<appId>"]` | Draggable desktop shortcut button (`role="option"`, `aria-selected`) |
 | `[data-xwm-start-btn]` / `[data-xwm-start-menu]` | Launcher button (`aria-expanded`) and menu container |
 | `[data-xwm-start-app="<appId>"]` | Launcher button for a specific registered app |
-| `[data-xwm-window="<winId>"]` | Window shell (`role="dialog"`, `data-xwm-app`, `data-mode`) |
+| `[data-xwm-window="<winId>"]` | Window shell (`role="dialog"`, `data-xwm-app`, `data-mode`, `data-popped-out`) |
+| `[data-xwm-titlebar-slots="<winId>"]` | Host extension slot bar between title and controls (`[data-xwm-slot="<slotId>"]`) |
+| `[data-xwm-drawer="<winId>"]` | Collapsible chrome drawer below titlebar and above `.xwm-body` |
+| `[data-xwm-popout-placeholder="<winId>"]` | Workspace placeholder shown while live `win.body` is detached in Document PiP |
 | `[data-xwm-body="<winId>"]` | Isolated scrollable app mount container |
-| `[data-xwm-act="move\|min\|max\|close"]` | Window header drag/dock handle and action buttons |
+| `[data-xwm-act="popout\|move\|min\|max\|close"]` | Window header drag/dock handle, optional PiP toggle (`[^]`), and action buttons |
 | `[data-xwm-resize="n\|s\|e\|w\|ne\|nw\|se\|sw"]` | 8-direction resize handles |
 | `[data-xwm-task="<winId>"]` | Persistent taskbar toggle pill (`aria-pressed`) |
 | `[data-xwm-tray-menu-btn]` / `[data-xwm-tray-menu]` | Right-tray layout/reset menu trigger and popup |
@@ -252,7 +257,7 @@ Browser automation and E2E agents can locate every shell part reliably without b
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "storageVersion": 1,
   "theme": "dark",
   "bounds": { "width": 1280, "height": 764 },
@@ -278,7 +283,10 @@ Browser automation and E2E agents can locate every shell part reliably without b
       "zIndex": 14,
       "mode": "normal",
       "prevMode": "normal",
-      "focused": true
+      "focused": true,
+      "drawerOpen": false,
+      "poppedOut": false,
+      "atoms": {}
     }
   ],
   "telemetry": {
@@ -305,17 +313,23 @@ flowchart LR
     Mount --> Core["XWindowManager (extends EventTarget)"]
     BYOD --> Core
 
-    subgraph Runtime["xwm.js Single-File ES Module"]
+    subgraph Runtime["xwm.js Single-File ES Module (v1.1.0)"]
         Core --> Registry["App Registry & Window Lifecycle"]
         Core --> Geometry["Pointer Capture + RAF Geometry"]
         Core --> Layouts["Layouts: Tile / Cascade / Snap"]
         Core --> Telemetry["O(1) Telemetry Bus + Dedupe"]
+        Core --> Plugins["V2 Primitives: Atoms / Slots / Drawer"]
+        Core --> PiP["Browser PiP Pop-Out & Displays"]
         Core --> Storage["Debounced Layout Persistence"]
     end
 
     Geometry --> DOM["Persistent Window DOM (--xwm-x/y/w/h, translate3d)"]
+    Plugins --> DOM
+    PiP --> OSWin[["OS Document PiP Window"]]
     DOM --> CSS["xwm.css (@layer xwm, contain, @container xwm-window)"]
     Storage --> Store[("localStorage or Custom StorageAdapter")]
+    click Core "https://github.com/lukix28/xwmjs/blob/main/xwm.js" "View Runtime Source"
+    click CSS "https://github.com/lukix28/xwmjs/blob/main/xwm.css" "View Stylesheet Source"
 ```
 
 ### Zero-Reflow Pointer-Capture Drag Loop
@@ -359,6 +373,25 @@ stateDiagram-v2
     closing --> normal : canceled by onBeforeClose or window:beforeclose
     closing --> [*] : abort ctx.signal + cleanup + remove DOM
 ```
+
+### V2 Host Extensions & Document PiP Pop-Out Flow
+
+```mermaid
+flowchart LR
+    subgraph Win[".xwm-window (3-Row Grid)"]
+        TB["Row 1: .xwm-titlebar + .xwm-titlebar-slots"]
+        DR["Row 2: .xwm-drawer (fit-content 45%)"]
+        BD["Row 3: .xwm-body (isolated app DOM)"]
+    end
+
+    Atoms[("Window Atoms Map")] --> Win
+    BD -->|"wm.popOut(winId)"| PiPRoot["OS PiP Window (.xwm-pip-root)"]
+    Win -.->|"Shows [DETACHED WINDOW]"| PH[".xwm-popout-placeholder (FOCUS / REDOCK)"]
+    PiPRoot -->|"REDOCK / pagehide / close()"| BD
+```
+
+> [!NOTE]
+> Moving the live `.xwm-body` node into `documentPictureInPicture` preserves active `ctx.bindTelemetry` targets, event listeners, and canvas contexts while keeping `.xwm-titlebar-slots` and `.xwm-drawer` safely in the host chrome.
 
 ### Container-Query Responsive Window Apps
 
@@ -413,6 +446,7 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `clockFormat` | `'24h' \| '12h'` | `'24h'` | Time format rendered in `[data-xwm-tray-clock]` |
 | `defaultApps` / `onResetLayout` | `string[]` / `(wm) => void` | Auto from `restoreLayout` | Default apps or callback used by Reset Layout in menus |
 | `contextMenu` | `boolean \| ContextMenuBuilder` | `true` | Enables/customizes desktop & window-frame right-click menus (`Ctrl + Right-Click` opens native browser menu) |
+| `showPopOutButton` | `boolean` | `false` | Adds optional `[^]` Document Picture-in-Picture toggle in window controls |
 
 </details>
 
@@ -433,6 +467,15 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 | `setTitle(winId, title)` | `void` | Updates header, taskbar pill, and ARIA labels in O(1) |
 | `setRect(winId, rect)` / `getRect(winId)` | `void` / `WindowRect \| null` | Clamped programmatic move/resize or geometry read |
 | `getWindow(winId)` | `WindowHandle \| null` | Returns live handle for an open window |
+| `setAtom(winId, key, val, { persist? })` | `boolean` | Sets X11-style per-window atom (`_XWM_PERSIST_*` or `{ persist: true }` saves in layout) |
+| `getAtom(winId, key)` / `hasAtom` / `deleteAtom` / `getAtoms` | `unknown` / `boolean` / `Record` | Inspects or deletes per-window property atoms |
+| `mountTitlebarSlot(winId, slotId, renderFn)` | `() => void` | Mounts custom UI inside `[data-xwm-titlebar-slots]`; auto-teardown on close |
+| `unmountTitlebarSlot(winId, slotId)` | `boolean` | Manually unmounts a titlebar slot |
+| `setWindowDrawer(winId, nodeOrNull, { open? })` | `boolean` | Sets/clears collapsible drawer below titlebar without touching `.xwm-body` |
+| `toggleWindowDrawer(winId, forceOpen?)` / `isWindowDrawerOpen(winId)` | `boolean` | Toggles or inspects drawer open state |
+| `canPopOut()` / `isPoppedOut(winId)` | `boolean` | Checks Document Picture-in-Picture support or detached window state |
+| `popOut(winId, opts?)` / `redock(winId)` | `Promise<Window>` / `boolean` | Moves live `win.body` into OS floating PiP window with style sync and auto-redock |
+| `getDisplays()` | `Promise<DisplayInfo[]>` | Queries `getScreenDetails()` displays with `screen` fallback |
 | `snapWindow(winId, zone)` | `void` | Docks to `'left'`, `'right'`, `'top'`, `'bottom'`, quadrants, `'center'`, `'maximize'` |
 | `tileWindows(strategy?)` | `void` | Non-overlapping `'grid'`, `'horizontal'`, or `'vertical'` layout |
 | `cascadeWindows(step?)` | `void` | Cascades visible windows diagonally |
@@ -468,13 +511,39 @@ Every `.xwm-body` defines `contain: layout style paint; container-type: inline-s
 `MountContext`:
 - `winId`, `appId`, `wm`, `el`, `body`, `props`, `savedState`, `signal` (`AbortSignal` aborted on close)
 - `setTitle(title)`, `close({ force? })`, `focus()`, `minimize()`, `maximize()`, `restore()`, `setRect(rect)`, `getRect()`
+- `setAtom(key, val, opts?)`, `getAtom(key)`, `hasAtom(key)`, `deleteAtom(key)`, `getAtoms()`
+- `mountTitlebarSlot(slotId, renderFn)`, `unmountTitlebarSlot(slotId)`, `setWindowDrawer(el, opts?)`, `toggleWindowDrawer(force?)`, `isWindowDrawerOpen()`
+- `popOut(opts?)`, `redock()`, `isPoppedOut()`
 - `bindTelemetry(key, el, opts?)` (automatically unbound when window closes!), `pushTelemetry(key, value)`
 - `onResize(fn)`, `onFocus(fn)`, `onBlur(fn)`, `onBeforeClose(fn)`, `onDestroy(fn)`
 
 Dispatched `CustomEvent` names on `wm` (`wm.on(event, e => e.detail)`):
-`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `layout:tile`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `icons:change`, `background:change`, `contextmenu:open`, `destroy`.
+`app:register`, `app:unregister`, `window:open`, `window:beforeclose` (cancelable via `e.preventDefault()`), `window:close`, `window:focus`, `window:blur`, `window:move`, `window:resize`, `window:mode`, `window:atom`, `window:drawer`, `window:popout`, `window:redock`, `layout:tile`, `layout:save`, `layout:restore`, `telemetry:update`, `theme:change`, `design:change`, `panel:change`, `proxy:change`, `webapp:add`, `webapp:remove`, `icons:change`, `background:change`, `contextmenu:open`, `destroy`.
 
 </details>
+
+### Host-Plugin Extension Recipe (V2)
+
+Attach host metadata via Window Atoms, render a toggle in `.xwm-titlebar-slots`, and control an interactive parent-DOM drawer above `.xwm-body`:
+
+```javascript
+const handle = wm.open('worker-logs', {
+  atoms: { _XWM_PERSIST_cluster: 'eu-central-1' },
+});
+
+const toggleBtn = document.createElement('button');
+toggleBtn.type = 'button';
+toggleBtn.className = 'xwm-btn';
+toggleBtn.textContent = 'INFO';
+toggleBtn.addEventListener('click', () => handle.toggleWindowDrawer());
+handle.mountTitlebarSlot('cluster-badge', (slotEl) => {
+  slotEl.appendChild(toggleBtn);
+});
+
+const drawer = document.createElement('div');
+drawer.textContent = `Cluster: ${handle.getAtom('_XWM_PERSIST_cluster')}`;
+handle.setWindowDrawer(drawer, { open: true });
+```
 
 ---
 

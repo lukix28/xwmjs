@@ -12,8 +12,10 @@ import {
   type DesktopBackgroundState,
   type DesktopIconEntry,
   type DesktopSnapshot,
+  type DisplayInfo,
   type LayoutPayload,
   type MountContext,
+  type PopOutOptions,
   type WebAppEntry,
   type WindowHandle,
 } from '../xwm.js';
@@ -166,4 +168,59 @@ wm.closeContextMenu();
 void wm.getElements().clock;
 void wm.getElements().trayMenuBtn;
 void snap.focusedId;
+
+const atomChanged: boolean = handle.setAtom('_XWM_PERSIST_env', 'prod');
+const atomVal = handle.getAtom<string>('_XWM_PERSIST_env');
+const hasAtom: boolean = wm.hasAtom(handle.winId, '_XWM_PERSIST_env');
+const allAtoms: Record<string, unknown> = wm.getAtoms(handle.winId);
+const unmountSlot = wm.mountTitlebarSlot(
+  handle.winId,
+  'env',
+  (slotEl, winHandle, winCtx) => {
+    slotEl.textContent = String(winHandle.getAtom('_XWM_PERSIST_env') || '');
+    winCtx.setAtom('mounted', true);
+    return () => {};
+  }
+);
+unmountSlot();
+wm.unmountTitlebarSlot(handle.winId, 'env');
+const drawerOpened: boolean = handle.setWindowDrawer(
+  document.createElement('div'),
+  { open: true }
+);
+const toggledDrawer: boolean = wm.toggleWindowDrawer(handle.winId, false);
+const drawerState: boolean = wm.isWindowDrawerOpen(handle.winId);
+const canPop: boolean = wm.canPopOut();
+const popOpts: PopOutOptions = { width: 420, height: 320 };
+if (canPop) {
+  const pipPromise: Promise<Window> = handle.popOut(popOpts);
+  void pipPromise;
+  wm.redock(handle.winId);
+}
+const displaysPromise: Promise<DisplayInfo[]> = wm.getDisplays();
+const offAtom = wm.on('window:atom', (ev) => {
+  void ev.detail.deleted;
+});
+const offDrawer = wm.on('window:drawer', (ev) => {
+  void ev.detail.open;
+});
+const offPop = wm.on('window:popout', (ev) => {
+  void ev.detail.width;
+});
+const offRedock = wm.on('window:redock', (ev) => {
+  void ev.detail.winId;
+});
+offAtom();
+offDrawer();
+offPop();
+offRedock();
+void atomChanged;
+void atomVal;
+void hasAtom;
+void allAtoms;
+void drawerOpened;
+void toggledDrawer;
+void drawerState;
+void displaysPromise;
+
 wm.destroy({ removeDom: true });

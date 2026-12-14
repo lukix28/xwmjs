@@ -191,6 +191,16 @@ class MockNode {
     }
   }
 
+  _adoptOwnerDocument(node, ownerDocument) {
+    if (!ownerDocument || !node) return;
+    node.ownerDocument = ownerDocument;
+    if (Array.isArray(node.childNodes)) {
+      for (const child of node.childNodes) {
+        this._adoptOwnerDocument(child, ownerDocument);
+      }
+    }
+  }
+
   appendChild(node) {
     if (node.nodeType === 11) {
       for (const child of [...node.childNodes]) {
@@ -203,8 +213,8 @@ class MockNode {
       node.remove();
     }
     node.parentNode = this;
-    if (!node.ownerDocument && this.ownerDocument) {
-      node.ownerDocument = this.ownerDocument;
+    if (this.ownerDocument && node.ownerDocument !== this.ownerDocument) {
+      this._adoptOwnerDocument(node, this.ownerDocument);
     }
     this.childNodes.push(node);
     return node;
@@ -222,8 +232,8 @@ class MockNode {
       return this.appendChild(node);
     }
     node.parentNode = this;
-    if (!node.ownerDocument && this.ownerDocument) {
-      node.ownerDocument = this.ownerDocument;
+    if (this.ownerDocument && node.ownerDocument !== this.ownerDocument) {
+      this._adoptOwnerDocument(node, this.ownerDocument);
     }
     this.childNodes.splice(idx, 0, node);
     return node;
@@ -638,6 +648,7 @@ class MockDocument extends MockNode {
     this.documentElement.append(this.head, this.body);
     this.appendChild(this.documentElement);
     this.activeElement = this.body;
+    this.title = '';
   }
 
   createElement(tag) {
@@ -662,6 +673,27 @@ class MockDocument extends MockNode {
 
   querySelectorAll(selector) {
     return this.documentElement.querySelectorAll(selector);
+  }
+}
+
+class MockPiPWindow extends EventTarget {
+  constructor(opts = {}) {
+    super();
+    this.document = new MockDocument();
+    this.innerWidth = opts.width || 400;
+    this.innerHeight = opts.height || 300;
+    this.closed = false;
+    this.focusedCount = 0;
+  }
+
+  focus() {
+    this.focusedCount += 1;
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.dispatchEvent(new NativeEvent('pagehide'));
   }
 }
 
@@ -702,6 +734,9 @@ export function installDomGlobals({ width = 1280, height = 800 } = {}) {
     addEventListener: globalThis.addEventListener,
     removeEventListener: globalThis.removeEventListener,
     dispatchEvent: globalThis.dispatchEvent,
+    documentPictureInPicture: globalThis.documentPictureInPicture,
+    getScreenDetails: globalThis.getScreenDetails,
+    screen: globalThis.screen,
   };
 
   const doc = new MockDocument();
@@ -786,6 +821,18 @@ export function installDomGlobals({ width = 1280, height = 800 } = {}) {
     );
   }
 
+  function enableDocumentPiP() {
+    const pipWindows = [];
+    globalThis.documentPictureInPicture = {
+      async requestWindow(opts = {}) {
+        const pipWin = new MockPiPWindow(opts);
+        pipWindows.push(pipWin);
+        return pipWin;
+      },
+    };
+    return pipWindows;
+  }
+
   function cleanup() {
     rafQueue.clear();
     observers.clear();
@@ -806,6 +853,7 @@ export function installDomGlobals({ width = 1280, height = 800 } = {}) {
     flushRAF,
     resizeWorkspace,
     losePointerCapture,
+    enableDocumentPiP,
     getObserverCount: () => observers.size,
     cleanup,
   };

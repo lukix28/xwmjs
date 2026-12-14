@@ -46,7 +46,7 @@ test('createDesktop / XWindowManager.mount creates zero-boilerplate shell cleanl
   });
 
   try {
-    assert.equal(XWM_VERSION, '1.0.0');
+    assert.equal(XWM_VERSION, '1.1.0');
     assert.equal(STORAGE_VERSION, 1);
 
     const els = wm.getElements();
@@ -1365,5 +1365,463 @@ test('layout persistence preserves empty desktop, remembered closed-app bounds, 
     env2.cleanup();
   } finally {
     env1.cleanup();
+  }
+});
+
+test('V2 Module A: Window Atoms support defaultAtoms, Object.is deduplication, persistence, and snapshots', () => {
+  const storage = createMemoryStorage();
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      storage,
+      storageKey: 'v2_atoms_test',
+      saveDebounceMs: 0,
+    },
+  });
+
+  try {
+    let mountedAtoms = null;
+    wm.registerApp({
+      id: 'atom-app',
+      title: 'Atom App',
+      defaultAtoms: {
+        role: 'worker',
+        _XWM_PERSIST_cluster: 'eu-1',
+      },
+      onMount(_body, ctx) {
+        mountedAtoms = ctx.getAtoms();
+      },
+    });
+
+    const events = [];
+    wm.on('window:atom', (ev) => events.push(ev.detail));
+
+    const handle = wm.open('atom-app', {
+      atoms: {
+        role: 'override-worker',
+        ephemeralNum: Number.NaN,
+        pinnedKey: { region: 'west' },
+      },
+      persistedAtomKeys: ['pinnedKey'],
+    });
+
+    assert.equal(mountedAtoms.role, 'override-worker');
+    assert.equal(mountedAtoms._XWM_PERSIST_cluster, 'eu-1');
+    assert.equal(handle.hasAtom('pinnedKey'), true);
+    assert.equal(events.length, 0);
+
+    // Object.is deduplication (including NaN === NaN under Object.is)
+    assert.equal(handle.setAtom('ephemeralNum', Number.NaN), false);
+    assert.equal(events.length, 0);
+
+    // Update atom and trigger window:atom event
+    assert.equal(wm.setAtom(handle.winId, 'ephemeralTag', 'v1'), true);
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0], {
+      winId: handle.winId,
+      appId: 'atom-app',
+      key: 'ephemeralTag',
+      value: 'v1',
+      prevValue: undefined,
+      deleted: false,
+    });
+
+    // Deduplicate identical update
+    assert.equal(wm.setAtom(handle.winId, 'ephemeralTag', 'v1'), false);
+    assert.equal(events.length, 1);
+
+    // Changing persist flag triggers event and persistence
+    assert.equal(
+      wm.setAtom(handle.winId, 'customSaved', { ok: true }, { persist: true }),
+      true
+    );
+    assert.equal(wm.getAtom(handle.winId, 'customSaved').ok, true);
+
+    // Export omits transient atoms, keeps _XWM_PERSIST_* and { persist: true }
+    const exported = wm.exportLayout();
+    assert.equal(exported.windows[0].atoms._XWM_PERSIST_cluster, 'eu-1');
+    assert.deepEqual(exported.windows[0].atoms.pinnedKey, { region: 'west' });
+    assert.deepEqual(exported.windows[0].atoms.customSaved, { ok: true });
+    assert.equal('ephemeralTag' in exported.windows[0].atoms, false);
+    assert.equal('ephemeralNum' in exported.windows[0].atoms, false);
+
+    // Snapshot includes all live atoms
+    const snapWin = wm
+      .getSnapshot()
+      .windows.find((w) => w.id === handle.winId);
+    assert.equal(snapWin.atoms.ephemeralTag, 'v1');
+    assert.equal(snapWin.atoms._XWM_PERSIST_cluster, 'eu-1');
+
+    // Delete atom emits deleted: true
+    assert.equal(handle.deleteAtom('ephemeralTag'), true);
+    assert.equal(handle.hasAtom('ephemeralTag'), false);
+    assert.equal(handle.deleteAtom('ephemeralTag'), false);
+    assert.equal(events[events.length - 1].deleted, true);
+    assert.equal(events[events.length - 1].prevValue, 'v1');
+
+    // Reload into fresh manager restores persisted atoms and re-exports them
+    wm.saveLayout({ immediate: true });
+    wm.destroy();
+
+    const env2 = installDomGlobals();
+    try {
+      const wm2 = createDesktop(env2.document.body, {
+        storage,
+        storageKey: 'v2_atoms_test',
+        saveDebounceMs: 0,
+      });
+      wm2.registerApp({ id: 'atom-app', title: 'Atom App' });
+      assert.equal(wm2.restoreLayout(), true);
+      const restored = wm2.getWindow('atom-app');
+      assert.equal(restored.getAtom('_XWM_PERSIST_cluster'), 'eu-1');
+      assert.deepEqual(restored.getAtom('pinnedKey'), { region: 'west' });
+      assert.deepEqual(restored.getAtom('customSaved'), { ok: true });
+      assert.equal(restored.hasAtom('ephemeralTag'), false);
+      assert.deepEqual(wm2.exportLayout().windows[0].atoms.customSaved, {
+        ok: true,
+      });
+      wm2.destroy();
+    } finally {
+      env2.cleanup();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V2 Module B & C: Titlebar slots, drag suppression, replacement cleanup, and collapsible chrome drawer', () => {
+  const { wm, env } = createMountedDesktop();
+
+  try {
+    let resizeCalls = 0;
+    let bodyHeightEvents = 0;
+    wm.registerApp({
+      id: 'plugin-host',
+      title: 'Plugin Host',
+      defaultRect: { x: 40, y: 40, w: 460, h: 320 },
+      onResize() {
+        resizeCalls += 1;
+      },
+      onMount(_body, ctx) {
+        ctx.onResize(() => {
+          bodyHeightEvents += 1;
+        });
+      },
+    });
+
+    const handle = wm.open('plugin-host');
+    const slotsContainer = handle.header.querySelector(
+      `[data-xwm-titlebar-slots="${handle.winId}"]`
+    );
+    assert.ok(slotsContainer);
+    assert.equal(handle.el.children[1]?.dataset?.xwmDrawer, handle.winId);
+    assert.equal(handle.el.children[2]?.dataset?.xwmBody, handle.winId);
+    assert.equal(handle.drawerEl.hidden, true);
+    assert.equal(handle.isWindowDrawerOpen(), false);
+
+    // Slot mounting, duplicate replacement cleanup, and drag suppression inside slot
+    let cleanups = 0;
+    const unmountA = handle.mountTitlebarSlot('status', (slotEl) => {
+      const badge = env.document.createElement('span');
+      badge.textContent = 'LIVE';
+      slotEl.appendChild(badge);
+      return () => {
+        cleanups += 1;
+      };
+    });
+    assert.equal(slotsContainer.children.length, 1);
+
+    let slotClickSpan = null;
+    handle.mountTitlebarSlot('status', (slotEl) => {
+      slotClickSpan = env.document.createElement('span');
+      slotClickSpan.textContent = 'V2';
+      slotEl.appendChild(slotClickSpan);
+      return () => {
+        cleanups += 1;
+      };
+    });
+    assert.equal(cleanups, 1);
+    assert.equal(slotsContainer.children.length, 1);
+    // Calling stale unmount from replaced slot is a safe no-op
+    unmountA();
+    assert.equal(cleanups, 1);
+
+    // Pointerdown + move inside [data-xwm-slot] MUST NOT initiate drag
+    slotClickSpan.dispatchEvent(
+      new env.MockEvent('pointerdown', {
+        button: 0,
+        pointerId: 4,
+        clientX: 100,
+        clientY: 50,
+      })
+    );
+    handle.header.dispatchEvent(
+      new env.MockEvent('pointermove', {
+        pointerId: 4,
+        clientX: 250,
+        clientY: 140,
+      })
+    );
+    env.flushRAF();
+    assert.deepEqual(handle.getRect(), { x: 40, y: 40, w: 460, h: 320 });
+
+    // Double-click inside [data-xwm-slot] MUST NOT maximize
+    slotClickSpan.dispatchEvent(new env.MockEvent('dblclick', { bubbles: true }));
+    assert.equal(handle.state.mode, 'normal');
+
+    // Module C: Empty drawer refuses to open
+    const drawerEvents = [];
+    wm.on('window:drawer', (ev) => drawerEvents.push(ev.detail));
+    assert.equal(handle.toggleWindowDrawer(true), false);
+    assert.equal(drawerEvents.length, 0);
+
+    const drawerContent = env.document.createElement('div');
+    drawerContent.textContent = 'Deploy Console';
+    assert.equal(handle.setWindowDrawer(drawerContent, { open: true }), true);
+    assert.equal(handle.isWindowDrawerOpen(), true);
+    assert.equal(handle.drawerEl.hidden, false);
+    assert.equal(resizeCalls, 1);
+    assert.equal(bodyHeightEvents, 1);
+    assert.equal(drawerEvents[0].open, true);
+    assert.equal(wm.getSnapshot().windows[0].drawerOpen, true);
+
+    assert.equal(handle.toggleWindowDrawer(), false);
+    assert.equal(handle.isWindowDrawerOpen(), false);
+    assert.equal(resizeCalls, 2);
+    assert.equal(drawerEvents[1].open, false);
+
+    assert.equal(handle.toggleWindowDrawer(true), true);
+    assert.equal(handle.setWindowDrawer(null), false);
+    assert.equal(handle.drawerEl.childNodes.length, 0);
+    assert.equal(handle.drawerEl.hidden, true);
+    assert.equal(resizeCalls, 4);
+
+    // Closing window automatically runs slot cleanup
+    wm.close(handle.winId);
+    assert.equal(cleanups, 2);
+    wm.destroy();
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V2 Module D: Document PiP popOut, live telemetry & theme sync, pagehide auto-redock, close teardown, and getDisplays fallback', async () => {
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      theme: 'dark',
+      design: 'industrial',
+      showPopOutButton: true,
+    },
+  });
+
+  try {
+    // Graceful errors before PiP capability exists
+    assert.equal(wm.canPopOut(), false);
+    wm.registerApp({
+      id: 'pip-app',
+      title: 'Telemetry PiP',
+      onMount(body, ctx) {
+        const badge = env.document.createElement('strong');
+        badge.id = 'live-rtt-badge';
+        body.appendChild(badge);
+        ctx.bindTelemetry('rtt', badge);
+      },
+    });
+    wm.registerApp({
+      id: 'pinned-host',
+      title: 'No PiP',
+      popOutable: false,
+    });
+
+    const handle = wm.open('pip-app');
+    const locked = wm.open('pinned-host');
+    assert.ok(handle.header.querySelector('[data-act="popout"]'));
+    assert.equal(locked.header.querySelector('[data-act="popout"]'), null);
+
+    await assert.rejects(() => handle.popOut(), /unavailable/i);
+
+    // getDisplays() fallback path + permission rejection resilience
+    globalThis.screen = {
+      width: 1920,
+      height: 1080,
+      availWidth: 1920,
+      availHeight: 1040,
+      availLeft: 0,
+      availTop: 0,
+    };
+    const fallbackDisplays = await wm.getDisplays();
+    assert.equal(fallbackDisplays.length, 1);
+    assert.equal(fallbackDisplays[0].width, 1920);
+    assert.equal(fallbackDisplays[0].isPrimary, true);
+
+    globalThis.getScreenDetails = async () => {
+      throw new Error('Permission denied');
+    };
+    const deniedDisplays = await wm.getDisplays();
+    assert.equal(deniedDisplays.length, 1);
+
+    globalThis.getScreenDetails = async () => ({
+      screens: [
+        {
+          label: 'Built-in',
+          left: 0,
+          top: 0,
+          width: 1440,
+          height: 900,
+          isPrimary: true,
+          isInternal: true,
+          devicePixelRatio: 2,
+        },
+        {
+          label: 'External 4K',
+          left: 1440,
+          top: 0,
+          width: 3840,
+          height: 2160,
+          isPrimary: false,
+          isInternal: false,
+          devicePixelRatio: 1.5,
+        },
+      ],
+    });
+    const multiDisplays = await wm.getDisplays();
+    assert.equal(multiDisplays.length, 2);
+    assert.equal(multiDisplays[1].left, 1440);
+    assert.equal(multiDisplays[1].devicePixelRatio, 1.5);
+
+    // Enable PiP + add a stylesheet to host head to test mirroring without innerHTML
+    const styleEl = env.document.createElement('style');
+    styleEl.textContent = '.xwm-pip-test { color: red; }';
+    env.document.head.appendChild(styleEl);
+
+    const pipWindows = env.enableDocumentPiP();
+    assert.equal(wm.canPopOut(), true);
+    await assert.rejects(() => locked.popOut(), /does not allow pop-out/i);
+
+    const lifecycle = [];
+    wm.on('window:popout', (ev) => lifecycle.push(`popout:${ev.detail.winId}`));
+    wm.on('window:redock', (ev) => lifecycle.push(`redock:${ev.detail.winId}`));
+
+    const pipWin = await handle.popOut({ width: 420, height: 280 });
+    assert.equal(pipWindows.length, 1);
+    assert.equal(handle.isPoppedOut(), true);
+    assert.equal(handle.el.dataset.poppedOut, 'true');
+    assert.ok(
+      handle.el.querySelector(`[data-xwm-popout-placeholder="${handle.winId}"]`)
+    );
+    assert.equal(
+      handle.el.querySelector(`[data-xwm-body="${handle.winId}"]`),
+      null
+    );
+    assert.ok(
+      pipWin.document.querySelector(`[data-xwm-body="${handle.winId}"]`)
+    );
+    assert.equal(pipWin.document.head.querySelectorAll('style').length, 1);
+    assert.equal(wm.getSnapshot().windows[0].poppedOut, true);
+
+    // Calling popOut when already detached focuses existing PiP window
+    await handle.popOut();
+    assert.equal(pipWindows.length, 1);
+    assert.equal(pipWin.focusedCount, 1);
+
+    // Telemetry continues updating inside detached DOM
+    wm.pushTelemetry('rtt', '3.7ms');
+    const detachedBadge = pipWin.document.getElementById('live-rtt-badge');
+    assert.equal(detachedBadge.textContent, '3.7ms');
+
+    // Theme, design, and setTitle stay live-mirrored in PiP
+    const pipRoot = pipWin.document.querySelector('.xwm-pip-root');
+    wm.setTheme('light');
+    wm.setDesign('macos');
+    assert.equal(pipRoot.dataset.xwmTheme, 'light');
+    assert.equal(pipRoot.dataset.xwmDesign, 'macos');
+
+    handle.setTitle('Detached Monitor');
+    assert.equal(pipWin.document.title, 'Detached Monitor');
+    assert.equal(
+      pipWin.document.querySelector('.xwm-pip-title').textContent,
+      'Detached Monitor'
+    );
+
+    // Pagehide auto-redocks win.body directly back into win.el before resize handles
+    pipWin.close();
+    assert.equal(handle.isPoppedOut(), false);
+    assert.equal(handle.el.dataset.poppedOut, undefined);
+    assert.equal(
+      handle.el.querySelector(`[data-xwm-popout-placeholder="${handle.winId}"]`),
+      null
+    );
+    assert.ok(handle.el.querySelector(`[data-xwm-body="${handle.winId}"]`));
+    assert.equal(handle.el.children[2]?.dataset?.xwmBody, handle.winId);
+
+    // Re-pop out and verify close() tears down cleanly without listener leaks
+    const pipWin2 = await handle.popOut();
+    const pipRoot2 = pipWin2.document.querySelector('.xwm-pip-root');
+    wm.close(handle.winId);
+    assert.equal(pipWin2.closed, true);
+    assert.deepEqual(lifecycle, [
+      `popout:${handle.winId}`,
+      `redock:${handle.winId}`,
+      `popout:${handle.winId}`,
+      `redock:${handle.winId}`,
+    ]);
+
+    // Changing theme after close must NOT mutate closed PiP root
+    wm.setTheme('high-contrast');
+    assert.equal(pipRoot2.dataset.xwmTheme, 'light');
+
+    // Reopen and pop out, then verify destroy() cleanly redocks/closes
+    const second = wm.open('pip-app');
+    const pipWin3 = await second.popOut();
+    wm.destroy();
+    assert.equal(pipWin3.closed, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('V2 Module D: registerWebApp preserves navigated activeUrl across popOut and redock', async () => {
+  const { wm, env } = createMountedDesktop({
+    desktopOpts: {
+      proxyUrl: '/__xwm_proxy',
+    },
+  });
+
+  try {
+    const pipWindows = env.enableDocumentPiP();
+    const entry = wm.registerWebApp({
+      url: 'https://example.com/start',
+      title: 'Example',
+      useProxy: true,
+    });
+    const handle = wm.open(entry.id);
+    const iframe = handle.body.querySelector('iframe');
+    assert.ok(iframe);
+    const fakeFrameWin = {};
+    iframe.contentWindow = fakeFrameWin;
+
+    // Simulate internal proxied navigation reporting new URL via postMessage
+    const msgEvent = Object.assign(new Event('message'), {
+      source: fakeFrameWin,
+      data: { type: 'xwm:frame-nav', url: 'https://example.com/page-2' },
+    });
+    globalThis.dispatchEvent(msgEvent);
+
+    await handle.popOut();
+    assert.equal(pipWindows.length, 1);
+    assert.equal(
+      iframe.getAttribute('src'),
+      '/__xwm_proxy/frame?url=https%3A%2F%2Fexample.com%2Fpage-2'
+    );
+
+    // Simulate external src reset before redock, then redock restores activeUrl
+    iframe.setAttribute('src', '/__xwm_proxy/frame?url=stale');
+    assert.equal(wm.redock(handle.winId), true);
+    assert.equal(
+      iframe.getAttribute('src'),
+      '/__xwm_proxy/frame?url=https%3A%2F%2Fexample.com%2Fpage-2'
+    );
+    wm.destroy();
+  } finally {
+    env.cleanup();
   }
 });

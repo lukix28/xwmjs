@@ -126,6 +126,32 @@ export interface ResizeMetrics {
   mode: WindowMode;
 }
 
+export interface PopOutOptions {
+  width?: number;
+  height?: number;
+  disallowReturnToOpener?: boolean;
+}
+
+export interface DisplayInfo {
+  id: string;
+  label: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  availWidth: number;
+  availHeight: number;
+  isPrimary: boolean;
+  isInternal: boolean;
+  devicePixelRatio: number;
+}
+
+export type TitlebarSlotRenderer = (
+  slotEl: HTMLElement,
+  handle: WindowHandle,
+  ctx: MountContext<any, any>
+) => void | (() => void);
+
 export interface TrayBadgeConfig {
   label?: string;
   telemetryKey: string;
@@ -191,6 +217,7 @@ export interface XWindowManagerOptions {
   defaultApps?: string[];
   onResetLayout?: (wm: XWindowManager) => void;
   contextMenu?: boolean | ContextMenuBuilder;
+  showPopOutButton?: boolean;
 }
 
 export interface MountDesktopOptions
@@ -226,6 +253,29 @@ export interface MountContext<TProps = unknown, TState = unknown> {
   restore(): void;
   setRect(rect: Partial<WindowRect>): void;
   getRect(): WindowRect | null;
+  setAtom(
+    key: string,
+    value: unknown,
+    options?: { persist?: boolean }
+  ): boolean;
+  getAtom<T = unknown>(key: string): T | undefined;
+  hasAtom(key: string): boolean;
+  deleteAtom(key: string): boolean;
+  getAtoms(): Record<string, unknown>;
+  mountTitlebarSlot(
+    slotId: string,
+    renderFn: TitlebarSlotRenderer
+  ): () => void;
+  unmountTitlebarSlot(slotId: string): boolean;
+  setWindowDrawer(
+    elementOrNull: Node | DocumentFragment | null,
+    options?: { open?: boolean }
+  ): boolean;
+  toggleWindowDrawer(forceOpen?: boolean): boolean;
+  isWindowDrawerOpen(): boolean;
+  popOut(options?: PopOutOptions): Promise<Window>;
+  redock(): boolean;
+  isPoppedOut(): boolean;
   bindTelemetry<T = unknown>(
     key: string,
     element: Element,
@@ -276,6 +326,8 @@ export interface AppDefinition<TProps = unknown, TState = unknown> {
   closable?: boolean;
   minimizable?: boolean;
   maximizable?: boolean;
+  popOutable?: boolean;
+  defaultAtoms?: Record<string, unknown>;
   serializeState?: (
     body: HTMLElement,
     ctx: MountContext<TProps, TState>
@@ -301,6 +353,7 @@ export interface AppSummary {
   icon: string | null;
   system: boolean;
   singleton: boolean;
+  popOutable: boolean;
   defaultRect: WindowRect;
 }
 
@@ -313,6 +366,8 @@ export interface OpenWindowOverrides<TProps = unknown, TState = unknown>
   restoreRect?: Partial<WindowRect>;
   props?: TProps;
   savedState?: TState;
+  atoms?: Record<string, unknown>;
+  persistedAtomKeys?: string[];
 }
 
 export interface WindowHandle {
@@ -323,6 +378,8 @@ export interface WindowHandle {
   readonly el: HTMLElement;
   readonly header: HTMLElement;
   readonly titleEl: HTMLElement;
+  readonly titlebarSlots: HTMLElement;
+  readonly drawerEl: HTMLElement;
   readonly body: HTMLElement;
   focus(): boolean;
   close(options?: { force?: boolean }): boolean;
@@ -334,10 +391,35 @@ export interface WindowHandle {
   setRect(rect: Partial<WindowRect>): void;
   getRect(): WindowRect | null;
   snap(zone: SnapZone): void;
+  setAtom(
+    key: string,
+    value: unknown,
+    options?: { persist?: boolean }
+  ): boolean;
+  getAtom<T = unknown>(key: string): T | undefined;
+  hasAtom(key: string): boolean;
+  deleteAtom(key: string): boolean;
+  getAtoms(): Record<string, unknown>;
+  mountTitlebarSlot(
+    slotId: string,
+    renderFn: TitlebarSlotRenderer
+  ): () => void;
+  unmountTitlebarSlot(slotId: string): boolean;
+  setWindowDrawer(
+    elementOrNull: Node | DocumentFragment | null,
+    options?: { open?: boolean }
+  ): boolean;
+  toggleWindowDrawer(forceOpen?: boolean): boolean;
+  isWindowDrawerOpen(): boolean;
+  popOut(options?: PopOutOptions): Promise<Window>;
+  redock(): boolean;
+  isPoppedOut(): boolean;
 }
 
 export interface SavedWindowEntry extends WindowState {
   savedState?: unknown;
+  atoms?: Record<string, unknown>;
+  persistedAtomKeys?: string[];
 }
 
 export interface LayoutPayload {
@@ -358,6 +440,9 @@ export interface DesktopSnapshotWindow {
   mode: WindowMode;
   prevMode: 'normal' | 'maximized';
   focused: boolean;
+  drawerOpen: boolean;
+  poppedOut: boolean;
+  atoms: Record<string, unknown>;
 }
 
 export interface DesktopSnapshot {
@@ -409,6 +494,17 @@ export interface XwmEventMap {
     mode: WindowMode;
     prevMode: WindowMode;
   };
+  'window:atom': {
+    winId: string;
+    appId: string;
+    key: string;
+    value: unknown;
+    prevValue: unknown;
+    deleted: boolean;
+  };
+  'window:drawer': { winId: string; appId: string; open: boolean };
+  'window:popout': { winId: string; appId: string; width: number; height: number };
+  'window:redock': { winId: string; appId: string };
   'layout:tile': { strategy: TileStrategy | 'cascade'; count: number };
   'layout:save': { storageKey: string; count: number };
   'layout:restore': { restored: boolean; count: number };
@@ -466,6 +562,38 @@ export declare class XWindowManager extends EventTarget {
   getRect(winId: string): WindowRect | null;
   getWindow(winId: string): WindowHandle | null;
   snapWindow(winId: string, zone: SnapZone): void;
+
+  setAtom(
+    winId: string,
+    key: string,
+    value: unknown,
+    options?: { persist?: boolean }
+  ): boolean;
+  getAtom<T = unknown>(winId: string, key: string): T | undefined;
+  hasAtom(winId: string, key: string): boolean;
+  deleteAtom(winId: string, key: string): boolean;
+  getAtoms(winId: string): Record<string, unknown>;
+
+  mountTitlebarSlot(
+    winId: string,
+    slotId: string,
+    renderFn: TitlebarSlotRenderer
+  ): () => void;
+  unmountTitlebarSlot(winId: string, slotId: string): boolean;
+
+  setWindowDrawer(
+    winId: string,
+    elementOrNull: Node | DocumentFragment | null,
+    options?: { open?: boolean }
+  ): boolean;
+  toggleWindowDrawer(winId: string, forceOpen?: boolean): boolean;
+  isWindowDrawerOpen(winId: string): boolean;
+
+  canPopOut(): boolean;
+  isPoppedOut(winId: string): boolean;
+  popOut(winId: string, options?: PopOutOptions): Promise<Window>;
+  redock(winId: string): boolean;
+  getDisplays(): Promise<DisplayInfo[]>;
 
   tileWindows(strategy?: TileStrategy): void;
   cascadeWindows(step?: number): void;

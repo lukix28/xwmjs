@@ -1,11 +1,12 @@
 /**
  * xwm.js - Zero-Dependency X-Window Desktop Manager Runtime
  * Pure ES Module, compositor-accelerated geometry, no virtual DOM, no build step.
- * @version 1.0.0
+ * @version 1.1.0
  */
 
-export const XWM_VERSION = '1.0.0';
+export const XWM_VERSION = '1.1.0';
 export const STORAGE_VERSION = 1;
+const ATOM_PERSIST_PREFIX = '_XWM_PERSIST_';
 
 export const XWM_THEMES = Object.freeze(['dark', 'light', 'high-contrast']);
 export const XWM_DESIGNS = Object.freeze([
@@ -352,6 +353,22 @@ function toSafeId(raw) {
   return String(raw).replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+function cloneAtomValue(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (typeof globalThis.structuredClone === 'function') {
+    try {
+      return globalThis.structuredClone(value);
+    } catch {
+      // Fall back to JSON cloning for uncloneable host values
+    }
+  }
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return value;
+  }
+}
+
 /**
  * Safely retrieve global localStorage if accessible.
  * @returns {Storage | null}
@@ -392,6 +409,7 @@ export class XWindowManager extends EventTarget {
   #cascadeOffset;
   #keyboardStep;
   #saveDebounceMs;
+  #showPopOutButton = false;
   #proxyUrl = null;
   #systemAppsConfig = { settings: true, appManager: true };
   #defaultAppIds = [];
@@ -783,6 +801,7 @@ export class XWindowManager extends EventTarget {
     this.#saveDebounceMs = Number.isFinite(config.saveDebounceMs)
       ? Math.max(0, config.saveDebounceMs)
       : 120;
+    this.#showPopOutButton = Boolean(config.showPopOutButton);
 
     if ('proxyUrl' in config) {
       this.#proxyUrl =
@@ -910,6 +929,11 @@ export class XWindowManager extends EventTarget {
       closable: appDef.closable !== false,
       minimizable: appDef.minimizable !== false,
       maximizable: appDef.maximizable !== false,
+      popOutable: appDef.popOutable !== false,
+      defaultAtoms:
+        appDef.defaultAtoms && typeof appDef.defaultAtoms === 'object'
+          ? { ...appDef.defaultAtoms }
+          : null,
       serializeState:
         typeof appDef.serializeState === 'function'
           ? appDef.serializeState
@@ -977,6 +1001,7 @@ export class XWindowManager extends EventTarget {
         icon: app.icon,
         system: app.system,
         singleton: app.singleton,
+        popOutable: app.popOutable,
         defaultRect: { ...app.defaultRect },
       }));
   }
@@ -1085,6 +1110,7 @@ export class XWindowManager extends EventTarget {
     };
 
     const instance = this.#createWindowElement(app, state);
+    this.#seedWindowAtoms(instance, app, overrides);
     const ctx = this.#createMountContext(instance, overrides);
     instance.ctx = ctx;
     instance.handle = this.#createWindowHandle(instance);
@@ -1169,6 +1195,10 @@ export class XWindowManager extends EventTarget {
       this.#closeDockMenu();
     }
 
+    if (win.pip) {
+      this.#redockWindow(win, { focus: false, notify: false });
+    }
+
     win.cancelInteraction?.();
     win.ac.abort();
 
@@ -1177,7 +1207,7 @@ export class XWindowManager extends EventTarget {
     if (typeof win.cleanup === 'function') {
       win.cleanup();
     }
-    for (const fn of win.teardowns) {
+    for (const fn of [...win.teardowns]) {
       fn();
     }
     for (const hook of win.hooks.destroy) {
@@ -1366,6 +1396,14 @@ export class XWindowManager extends EventTarget {
     const nextTitle = String(title);
     win.state.title = nextTitle;
     win.titleEl.textContent = nextTitle;
+    if (win.pip) {
+      if (win.pip.pipWin?.document) {
+        win.pip.pipWin.document.title = nextTitle;
+      }
+      if (win.pip.pipTitleEl) {
+        win.pip.pipTitleEl.textContent = nextTitle;
+      }
+    }
     if (win.taskbarPill) {
       if (win.taskbarLabel) {
         win.taskbarLabel.textContent = nextTitle;
@@ -1457,6 +1495,665 @@ export class XWindowManager extends EventTarget {
    */
   getWindow(winId) {
     return this.#windows.get(winId)?.handle ?? null;
+  }
+
+  /**
+   * Set an X11-style per-window property atom.
+   * @param {string} winId
+   * @param {string} key
+   * @param {unknown} value
+   * @param {{ persist?: boolean }} [options]
+   * @returns {boolean}
+   */
+  setAtom(winId, key, value, { persist = false } = {}) {
+    this.#assertAlive();
+    if (typeof key !== 'string' || !key) {
+      throw new TypeError('setAtom requires a non-empty string key.');
+    }
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+
+    const existed = win.atoms.has(key);
+    const prevEntry = existed ? win.atoms.get(key) : null;
+    const prevValue = existed ? prevEntry.value : undefined;
+    const prevPersist = existed ? prevEntry.persist : false;
+    const nextPersist = key.startsWith(ATOM_PERSIST_PREFIX) || Boolean(persist);
+
+    if (existed && Object.is(prevValue, value) && prevPersist === nextPersist) {
+      return false;
+    }
+
+    win.atoms.set(key, { value, persist: nextPersist });
+    this.#emit('window:atom', {
+      winId,
+      appId: win.state.appId,
+      key,
+      value,
+      prevValue,
+      deleted: false,
+    });
+    if (nextPersist || prevPersist) {
+      this.saveLayout();
+    }
+    return true;
+  }
+
+  /**
+   * Read an X11-style per-window property atom value.
+   * @param {string} winId
+   * @param {string} key
+   * @returns {unknown}
+   */
+  getAtom(winId, key) {
+    const win = this.#windows.get(winId);
+    if (!win || typeof key !== 'string' || !key) return undefined;
+    return win.atoms.get(key)?.value;
+  }
+
+  /**
+   * Check whether a window has a given property atom key.
+   * @param {string} winId
+   * @param {string} key
+   * @returns {boolean}
+   */
+  hasAtom(winId, key) {
+    const win = this.#windows.get(winId);
+    if (!win || typeof key !== 'string' || !key) return false;
+    return win.atoms.has(key);
+  }
+
+  /**
+   * Remove an X11-style property atom from a window.
+   * @param {string} winId
+   * @param {string} key
+   * @returns {boolean}
+   */
+  deleteAtom(winId, key) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win || typeof key !== 'string' || !key || !win.atoms.has(key)) {
+      return false;
+    }
+    const prevEntry = win.atoms.get(key);
+    win.atoms.delete(key);
+    this.#emit('window:atom', {
+      winId,
+      appId: win.state.appId,
+      key,
+      value: undefined,
+      prevValue: prevEntry.value,
+      deleted: true,
+    });
+    if (prevEntry.persist) {
+      this.saveLayout();
+    }
+    return true;
+  }
+
+  /**
+   * Return a plain key-value snapshot of all atoms attached to a window.
+   * @param {string} winId
+   * @returns {Record<string, unknown>}
+   */
+  getAtoms(winId) {
+    const win = this.#windows.get(winId);
+    if (!win) return {};
+    const out = {};
+    for (const [key, entry] of win.atoms.entries()) {
+      out[key] = entry.value;
+    }
+    return out;
+  }
+
+  /**
+   * Mount a custom extension element inside a window's titlebar slot container.
+   * Replacing an existing slotId cleanly unmounts the prior slot first.
+   * @param {string} winId
+   * @param {string} slotId
+   * @param {(slotEl: HTMLElement, handle: object, ctx: object) => (void | (() => void))} renderFn
+   * @returns {() => void}
+   */
+  mountTitlebarSlot(winId, slotId, renderFn) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) {
+      throw new Error(`Unknown XWM window: ${String(winId)}`);
+    }
+    if (typeof slotId !== 'string' || !slotId.trim()) {
+      throw new TypeError(
+        'mountTitlebarSlot requires a non-empty string "slotId".'
+      );
+    }
+    if (typeof renderFn !== 'function') {
+      throw new TypeError('mountTitlebarSlot requires a renderFn function.');
+    }
+
+    if (win.titlebarSlotMap.has(slotId)) {
+      this.unmountTitlebarSlot(winId, slotId);
+    }
+
+    const doc = win.titlebarSlots.ownerDocument || globalThis.document;
+    const slotEl = doc.createElement('div');
+    slotEl.className = 'xwm-titlebar-slot';
+    slotEl.dataset.xwmSlot = slotId;
+
+    let slotCleanup = null;
+    let cleaned = false;
+
+    const unmount = () => {
+      if (cleaned) return;
+      cleaned = true;
+      try {
+        if (typeof slotCleanup === 'function') {
+          slotCleanup();
+        }
+      } finally {
+        slotEl.remove();
+        const current = win.titlebarSlotMap.get(slotId);
+        if (current && current.unmount === unmount) {
+          win.titlebarSlotMap.delete(slotId);
+        }
+        const tdIdx = win.teardowns.indexOf(unmount);
+        if (tdIdx !== -1) {
+          win.teardowns.splice(tdIdx, 1);
+        }
+      }
+    };
+
+    const entry = { slotId, slotEl, unmount };
+    win.titlebarSlotMap.set(slotId, entry);
+    win.teardowns.push(unmount);
+
+    try {
+      slotCleanup = renderFn(slotEl, win.handle, win.ctx);
+      win.titlebarSlots.appendChild(slotEl);
+    } catch (err) {
+      unmount();
+      throw err;
+    }
+
+    return unmount;
+  }
+
+  /**
+   * Unmount a previously mounted titlebar slot by slotId.
+   * @param {string} winId
+   * @param {string} slotId
+   * @returns {boolean}
+   */
+  unmountTitlebarSlot(winId, slotId) {
+    const win = this.#windows.get(winId);
+    if (!win || typeof slotId !== 'string' || !slotId) return false;
+    const entry = win.titlebarSlotMap.get(slotId);
+    if (!entry) return false;
+    entry.unmount();
+    return true;
+  }
+
+  /**
+   * Replace or clear a window's collapsible chrome drawer and optionally set open state.
+   * @param {string} winId
+   * @param {Node | DocumentFragment | null} elementOrNull
+   * @param {{ open?: boolean }} [options]
+   * @returns {boolean}
+   */
+  setWindowDrawer(winId, elementOrNull, options = {}) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+
+    const prevOpen = this.isWindowDrawerOpen(winId);
+
+    if (elementOrNull === null || elementOrNull === undefined) {
+      win.drawerEl.replaceChildren();
+      win.drawerEl.hidden = true;
+      if (prevOpen) {
+        this.#notifyResize(win);
+        this.#emit('window:drawer', {
+          winId,
+          appId: win.state.appId,
+          open: false,
+        });
+      }
+      return false;
+    }
+
+    if (
+      typeof elementOrNull !== 'object' ||
+      typeof elementOrNull.nodeType !== 'number'
+    ) {
+      throw new TypeError(
+        'setWindowDrawer expects a DOM Node, DocumentFragment, or null.'
+      );
+    }
+
+    win.drawerEl.replaceChildren(elementOrNull);
+    const hasContent = win.drawerEl.childNodes.length > 0;
+    const hasOpenOpt =
+      Boolean(options) &&
+      typeof options === 'object' &&
+      'open' in options &&
+      options.open !== undefined;
+    const nextOpen = hasContent
+      ? hasOpenOpt
+        ? Boolean(options.open)
+        : prevOpen
+      : false;
+    win.drawerEl.hidden = !nextOpen;
+
+    if (nextOpen !== prevOpen) {
+      this.#notifyResize(win);
+      this.#emit('window:drawer', {
+        winId,
+        appId: win.state.appId,
+        open: nextOpen,
+      });
+    }
+
+    return nextOpen;
+  }
+
+  /**
+   * Toggle or set a window drawer's open state. Returns false if drawer is empty.
+   * @param {string} winId
+   * @param {boolean} [forceOpen]
+   * @returns {boolean}
+   */
+  toggleWindowDrawer(winId, forceOpen) {
+    this.#assertAlive();
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+
+    const prevOpen = this.isWindowDrawerOpen(winId);
+    const hasContent = win.drawerEl.childNodes.length > 0;
+    if (!hasContent) {
+      if (prevOpen || !win.drawerEl.hidden) {
+        win.drawerEl.hidden = true;
+      }
+      if (prevOpen) {
+        this.#notifyResize(win);
+        this.#emit('window:drawer', {
+          winId,
+          appId: win.state.appId,
+          open: false,
+        });
+      }
+      return false;
+    }
+
+    const nextOpen = forceOpen !== undefined ? Boolean(forceOpen) : !prevOpen;
+    win.drawerEl.hidden = !nextOpen;
+    if (nextOpen !== prevOpen) {
+      this.#notifyResize(win);
+      this.#emit('window:drawer', {
+        winId,
+        appId: win.state.appId,
+        open: nextOpen,
+      });
+    }
+    return nextOpen;
+  }
+
+  /**
+   * Check whether a window's collapsible chrome drawer is currently open.
+   * @param {string} winId
+   * @returns {boolean}
+   */
+  isWindowDrawerOpen(winId) {
+    const win = this.#windows.get(winId);
+    if (!win) return false;
+    return !win.drawerEl.hidden && win.drawerEl.childNodes.length > 0;
+  }
+
+  /**
+   * Check whether Document Picture-in-Picture pop-out is supported in this environment.
+   * @returns {boolean}
+   */
+  canPopOut() {
+    return Boolean(
+      globalThis.documentPictureInPicture &&
+        typeof globalThis.documentPictureInPicture.requestWindow === 'function'
+    );
+  }
+
+  /**
+   * Check whether a window is currently detached in a Document PiP window.
+   * @param {string} winId
+   * @returns {boolean}
+   */
+  isPoppedOut(winId) {
+    return Boolean(this.#windows.get(winId)?.pip);
+  }
+
+  /**
+   * Detach a window's live body into an OS-level Document Picture-in-Picture window.
+   * @param {string} winId
+   * @param {{ width?: number, height?: number, disallowReturnToOpener?: boolean }} [options]
+   * @returns {Promise<Window>}
+   */
+  async popOut(winId, options = {}) {
+    this.#assertAlive();
+    if (!this.canPopOut()) {
+      throw new Error(
+        'Document Picture-in-Picture is unavailable in this environment.'
+      );
+    }
+
+    const win = this.#windows.get(winId);
+    if (!win) {
+      throw new Error(`Unknown XWM window: ${String(winId)}`);
+    }
+    if (!win.app.popOutable) {
+      throw new Error(
+        `Window "${winId}" (${win.state.appId}) does not allow pop-out.`
+      );
+    }
+
+    if (win.pip) {
+      win.pip.pipWin?.focus?.();
+      return win.pip.pipWin;
+    }
+
+    const width = Number.isFinite(options?.width) ? options.width : win.state.w;
+    const height = Number.isFinite(options?.height)
+      ? options.height
+      : win.state.h;
+
+    const pipWin = await globalThis.documentPictureInPicture.requestWindow({
+      width,
+      height,
+      disallowReturnToOpener: Boolean(options?.disallowReturnToOpener),
+    });
+
+    if (this.#destroyed || !this.#windows.has(winId)) {
+      try {
+        if (!pipWin.closed) pipWin.close?.();
+      } catch {
+        // Ignore PiP close errors during teardown race
+      }
+      throw new Error(
+        `Window "${winId}" was closed before pop-out completed.`
+      );
+    }
+
+    if (win.pip) {
+      try {
+        if (pipWin !== win.pip.pipWin && !pipWin.closed) {
+          pipWin.close?.();
+        }
+      } catch {
+        // Ignore duplicate PiP window close errors
+      }
+      win.pip.pipWin?.focus?.();
+      return win.pip.pipWin;
+    }
+
+    const hostDoc = win.el.ownerDocument || globalThis.document;
+    const pipDoc = pipWin.document;
+    pipDoc.title = win.state.title;
+    this.#mirrorStylesToDocument(hostDoc, pipDoc);
+
+    const pipRoot = pipDoc.createElement('div');
+    pipRoot.className = 'xwm-root xwm-pip-root';
+    pipRoot.dataset.xwmRoot = '';
+    pipRoot.dataset.xwmTheme = this.getTheme();
+    pipRoot.dataset.xwmDesign = this.getDesign();
+    pipRoot.dataset.xwmPip = 'true';
+
+    const pipBar = pipDoc.createElement('header');
+    pipBar.className = 'xwm-pip-bar';
+
+    const pipTitleEl = pipDoc.createElement('span');
+    pipTitleEl.className = 'xwm-pip-title';
+    pipTitleEl.textContent = win.state.title;
+
+    const pipRedockBtn = pipDoc.createElement('button');
+    pipRedockBtn.type = 'button';
+    pipRedockBtn.className = 'xwm-pip-redock';
+    pipRedockBtn.textContent = 'REDOCK';
+
+    const pipBodyHost = pipDoc.createElement('div');
+    pipBodyHost.className = 'xwm-pip-body';
+
+    pipBar.append(pipTitleEl, pipRedockBtn);
+    pipRoot.append(pipBar, pipBodyHost);
+    pipDoc.body.appendChild(pipRoot);
+
+    const placeholderEl = hostDoc.createElement('div');
+    placeholderEl.className = 'xwm-popout-placeholder';
+    placeholderEl.dataset.xwmPopoutPlaceholder = winId;
+
+    const statusLabel = hostDoc.createElement('span');
+    statusLabel.className = 'xwm-popout-label';
+    statusLabel.textContent = '[DETACHED WINDOW]';
+
+    const actionsRow = hostDoc.createElement('div');
+    actionsRow.className = 'xwm-popout-actions';
+
+    const focusBtn = hostDoc.createElement('button');
+    focusBtn.type = 'button';
+    focusBtn.className = 'xwm-popout-btn';
+    focusBtn.textContent = 'FOCUS';
+
+    const placeholderRedockBtn = hostDoc.createElement('button');
+    placeholderRedockBtn.type = 'button';
+    placeholderRedockBtn.className = 'xwm-popout-btn';
+    placeholderRedockBtn.textContent = 'REDOCK';
+
+    actionsRow.append(focusBtn, placeholderRedockBtn);
+    placeholderEl.append(statusLabel, actionsRow);
+
+    win.el.dataset.poppedOut = 'true';
+    const firstResizeHandle = win.el.querySelector?.('.xwm-resize') || null;
+    if (firstResizeHandle) {
+      win.el.insertBefore(placeholderEl, firstResizeHandle);
+    } else {
+      win.el.appendChild(placeholderEl);
+    }
+    pipBodyHost.appendChild(win.body);
+
+    const pipAc = new AbortController();
+    const unsubs = [
+      this.on('theme:change', (ev) => {
+        if (ev?.detail?.theme) {
+          pipRoot.dataset.xwmTheme = ev.detail.theme;
+        }
+      }),
+      this.on('design:change', (ev) => {
+        if (ev?.detail?.design) {
+          pipRoot.dataset.xwmDesign = ev.detail.design;
+        }
+      }),
+    ];
+
+    pipRedockBtn.addEventListener(
+      'click',
+      () => this.redock(winId),
+      { signal: pipAc.signal }
+    );
+    focusBtn.addEventListener(
+      'click',
+      () => pipWin.focus?.(),
+      { signal: pipAc.signal }
+    );
+    placeholderRedockBtn.addEventListener(
+      'click',
+      () => this.redock(winId),
+      { signal: pipAc.signal }
+    );
+    pipWin.addEventListener(
+      'pagehide',
+      () => this.redock(winId),
+      { signal: pipAc.signal }
+    );
+
+    win.pip = {
+      pipWin,
+      pipRoot,
+      pipTitleEl,
+      pipBodyHost,
+      placeholderEl,
+      ac: pipAc,
+      unsubs,
+    };
+
+    this.#updateWindowLabels(win);
+    this.#notifyResize(win);
+    this.#emit('window:popout', {
+      winId,
+      appId: win.state.appId,
+      width,
+      height,
+    });
+    this.#announce(`${win.state.title} popped out`);
+    return pipWin;
+  }
+
+  /**
+   * Restore a popped-out window body back into the main desktop workspace.
+   * @param {string} winId
+   * @returns {boolean}
+   */
+  redock(winId) {
+    const win = this.#windows.get(winId);
+    return this.#redockWindow(win, { focus: true, notify: true });
+  }
+
+  #redockWindow(win, { focus = true, notify = true } = {}) {
+    if (!win || !win.pip) return false;
+
+    const winId = win.state.id;
+    const pip = win.pip;
+    win.pip = null;
+
+    pip.ac.abort();
+    for (const unsub of pip.unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Ignore unsubscribe failures
+      }
+    }
+
+    delete win.el.dataset.poppedOut;
+    if (pip.placeholderEl.parentNode === win.el) {
+      win.el.insertBefore(win.body, pip.placeholderEl);
+      pip.placeholderEl.remove();
+    } else {
+      pip.placeholderEl.remove();
+      const firstResizeHandle = win.el.querySelector?.('.xwm-resize') || null;
+      if (firstResizeHandle) {
+        win.el.insertBefore(win.body, firstResizeHandle);
+      } else {
+        win.el.appendChild(win.body);
+      }
+    }
+
+    try {
+      if (pip.pipWin && !pip.pipWin.closed) {
+        pip.pipWin.close?.();
+      }
+    } catch {
+      // Ignore PiP close errors
+    }
+
+    this.#updateWindowLabels(win);
+    if (notify) {
+      this.#notifyResize(win);
+    }
+    if (focus && win.state.mode !== 'minimized') {
+      this.focus(winId);
+    }
+    this.#emit('window:redock', { winId, appId: win.state.appId });
+    this.#announce(`${win.state.title} redocked`);
+    return true;
+  }
+
+  /**
+   * Introspect available physical displays using getScreenDetails() with a safe screen fallback.
+   * @returns {Promise<Array<{ id: string, label: string, left: number, top: number, width: number, height: number, availWidth: number, availHeight: number, isPrimary: boolean, isInternal: boolean, devicePixelRatio: number }>>}
+   */
+  async getDisplays() {
+    const fallback = () => {
+      const scr = globalThis.screen;
+      const width = Number.isFinite(scr?.width)
+        ? scr.width
+        : globalThis.innerWidth || 1280;
+      const height = Number.isFinite(scr?.height)
+        ? scr.height
+        : globalThis.innerHeight || 800;
+      const availWidth = Number.isFinite(scr?.availWidth)
+        ? scr.availWidth
+        : width;
+      const availHeight = Number.isFinite(scr?.availHeight)
+        ? scr.availHeight
+        : height;
+      const left = Number.isFinite(scr?.availLeft) ? scr.availLeft : 0;
+      const top = Number.isFinite(scr?.availTop) ? scr.availTop : 0;
+      const dpr = Number.isFinite(globalThis.devicePixelRatio)
+        ? globalThis.devicePixelRatio
+        : 1;
+      return [
+        {
+          id: 'display-0',
+          label: 'Primary Display',
+          left,
+          top,
+          width,
+          height,
+          availWidth,
+          availHeight,
+          isPrimary: true,
+          isInternal: false,
+          devicePixelRatio: dpr,
+        },
+      ];
+    };
+
+    if (typeof globalThis.getScreenDetails !== 'function') {
+      return fallback();
+    }
+
+    try {
+      const details = await globalThis.getScreenDetails();
+      const screens = Array.isArray(details?.screens) ? details.screens : [];
+      if (screens.length === 0) {
+        return fallback();
+      }
+      const current = details.currentScreen || null;
+      return screens.map((s, idx) => ({
+        id: typeof s?.id === 'string' && s.id ? s.id : `display-${idx}`,
+        label:
+          typeof s?.label === 'string' && s.label
+            ? s.label
+            : s?.isPrimary || s === current
+              ? 'Primary Display'
+              : `Display ${idx + 1}`,
+        left: Number.isFinite(s?.left) ? s.left : 0,
+        top: Number.isFinite(s?.top) ? s.top : 0,
+        width: Number.isFinite(s?.width) ? s.width : 1280,
+        height: Number.isFinite(s?.height) ? s.height : 800,
+        availWidth: Number.isFinite(s?.availWidth)
+          ? s.availWidth
+          : Number.isFinite(s?.width)
+            ? s.width
+            : 1280,
+        availHeight: Number.isFinite(s?.availHeight)
+          ? s.availHeight
+          : Number.isFinite(s?.height)
+            ? s.height
+            : 800,
+        isPrimary: Boolean(s?.isPrimary),
+        isInternal: Boolean(s?.isInternal),
+        devicePixelRatio: Number.isFinite(s?.devicePixelRatio)
+          ? s.devicePixelRatio
+          : Number.isFinite(globalThis.devicePixelRatio)
+            ? globalThis.devicePixelRatio
+            : 1,
+      }));
+    } catch {
+      return fallback();
+    }
   }
 
   /**
@@ -1796,6 +2493,23 @@ export class XWindowManager extends EventTarget {
         };
         if (win.app.serializeState) {
           saved.savedState = win.app.serializeState(win.body, win.ctx);
+        }
+        const persistedAtoms = {};
+        const persistedAtomKeys = [];
+        for (const [key, entry] of win.atoms.entries()) {
+          if (!entry.persist) continue;
+          try {
+            const encoded = JSON.stringify(entry.value);
+            if (encoded === undefined) continue;
+            persistedAtoms[key] = JSON.parse(encoded);
+            persistedAtomKeys.push(key);
+          } catch {
+            // Skip non-JSON-serializable atom values cleanly
+          }
+        }
+        if (persistedAtomKeys.length > 0) {
+          saved.atoms = persistedAtoms;
+          saved.persistedAtomKeys = persistedAtomKeys;
         }
         return saved;
       }),
@@ -2363,6 +3077,33 @@ export class XWindowManager extends EventTarget {
           );
         }
 
+        const ensureFrameUrl = () => {
+          const canProxy = Boolean(manager.getProxyUrl());
+          const effectiveProxy = proxyEnabled && canProxy;
+          const expectedSrc = manager.#resolveFrameUrl(
+            activeUrl,
+            effectiveProxy
+          );
+          if (iframe.getAttribute('src') !== expectedSrc) {
+            iframe.setAttribute('src', expectedSrc);
+          }
+        };
+
+        const unsubPopout = manager.on('window:popout', (ev) => {
+          if (ev?.detail?.winId === ctx.winId) {
+            ensureFrameUrl();
+          }
+        });
+        const unsubRedock = manager.on('window:redock', (ev) => {
+          if (ev?.detail?.winId === ctx.winId) {
+            ensureFrameUrl();
+          }
+        });
+        ctx.onDestroy(() => {
+          unsubPopout();
+          unsubRedock();
+        });
+
         bar.append(reloadBtn, proxyBtn, urlDisplay, extLink);
         body.append(bar, iframe);
         syncFrame();
@@ -2657,6 +3398,14 @@ export class XWindowManager extends EventTarget {
         prevMode: w.state.prevMode,
         focused:
           w.state.id === this.#focusedId && w.state.mode !== 'minimized',
+        drawerOpen: this.isWindowDrawerOpen(w.state.id),
+        poppedOut: this.isPoppedOut(w.state.id),
+        atoms: Object.fromEntries(
+          [...w.atoms.entries()].map(([k, entry]) => [
+            k,
+            cloneAtomValue(entry.value),
+          ])
+        ),
       })),
       telemetry: Object.fromEntries(this.#telemetryCache.entries()),
     };
@@ -3071,10 +3820,26 @@ export class XWindowManager extends EventTarget {
     titleEl.textContent = state.title;
     header.appendChild(titleEl);
 
+    const titlebarSlots = doc.createElement('div');
+    titlebarSlots.className = 'xwm-titlebar-slots';
+    titlebarSlots.dataset.xwmTitlebarSlots = state.id;
+    header.appendChild(titlebarSlots);
+
     const controls = doc.createElement('div');
     controls.className = 'xwm-controls';
 
-    const buttons = { min: null, max: null, close: null };
+    const buttons = { popout: null, min: null, max: null, close: null };
+
+    if (this.#showPopOutButton && app.popOutable) {
+      const popoutBtn = doc.createElement('button');
+      popoutBtn.type = 'button';
+      popoutBtn.className = 'xwm-btn xwm-btn-popout';
+      popoutBtn.dataset.act = 'popout';
+      popoutBtn.dataset.xwmAct = 'popout';
+      popoutBtn.textContent = '[^]';
+      controls.appendChild(popoutBtn);
+      buttons.popout = popoutBtn;
+    }
 
     if (app.minimizable) {
       const minBtn = doc.createElement('button');
@@ -3111,11 +3876,16 @@ export class XWindowManager extends EventTarget {
 
     header.appendChild(controls);
 
+    const drawerEl = doc.createElement('div');
+    drawerEl.className = 'xwm-drawer';
+    drawerEl.dataset.xwmDrawer = state.id;
+    drawerEl.hidden = true;
+
     const body = doc.createElement('div');
     body.className = 'xwm-body';
     body.dataset.xwmBody = state.id;
 
-    el.append(header, body);
+    el.append(header, drawerEl, body);
 
     if (app.resizable) {
       for (const dir of RESIZE_DIRS) {
@@ -3162,12 +3932,17 @@ export class XWindowManager extends EventTarget {
       header,
       dragHandle,
       titleEl,
+      titlebarSlots,
       controls,
       buttons,
+      drawerEl,
       body,
       taskbarPill,
       taskbarLabel,
       ac,
+      atoms: new Map(),
+      titlebarSlotMap: new Map(),
+      pip: null,
       teardowns: [],
       hooks: {
         resize: [],
@@ -3206,6 +3981,21 @@ export class XWindowManager extends EventTarget {
       restore: () => this.setMode(winId, 'normal'),
       setRect: (rect) => this.setRect(winId, rect),
       getRect: () => this.getRect(winId),
+      setAtom: (key, value, opts) => this.setAtom(winId, key, value, opts),
+      getAtom: (key) => this.getAtom(winId, key),
+      hasAtom: (key) => this.hasAtom(winId, key),
+      deleteAtom: (key) => this.deleteAtom(winId, key),
+      getAtoms: () => this.getAtoms(winId),
+      mountTitlebarSlot: (slotId, renderFn) =>
+        this.mountTitlebarSlot(winId, slotId, renderFn),
+      unmountTitlebarSlot: (slotId) => this.unmountTitlebarSlot(winId, slotId),
+      setWindowDrawer: (el, opts) => this.setWindowDrawer(winId, el, opts),
+      toggleWindowDrawer: (forceOpen) =>
+        this.toggleWindowDrawer(winId, forceOpen),
+      isWindowDrawerOpen: () => this.isWindowDrawerOpen(winId),
+      popOut: (opts) => this.popOut(winId, opts),
+      redock: () => this.redock(winId),
+      isPoppedOut: () => this.isPoppedOut(winId),
       bindTelemetry: (key, element, opts) => {
         const unbind = this.bindTelemetry(key, element, opts);
         win.teardowns.push(unbind);
@@ -3240,6 +4030,8 @@ export class XWindowManager extends EventTarget {
       el: win.el,
       header: win.header,
       titleEl: win.titleEl,
+      titlebarSlots: win.titlebarSlots,
+      drawerEl: win.drawerEl,
       body: win.body,
       focus: () => this.focus(winId),
       close: (opts) => this.close(winId, opts),
@@ -3251,6 +4043,21 @@ export class XWindowManager extends EventTarget {
       setRect: (rect) => this.setRect(winId, rect),
       getRect: () => this.getRect(winId),
       snap: (zone) => this.snapWindow(winId, zone),
+      setAtom: (key, value, opts) => this.setAtom(winId, key, value, opts),
+      getAtom: (key) => this.getAtom(winId, key),
+      hasAtom: (key) => this.hasAtom(winId, key),
+      deleteAtom: (key) => this.deleteAtom(winId, key),
+      getAtoms: () => this.getAtoms(winId),
+      mountTitlebarSlot: (slotId, renderFn) =>
+        this.mountTitlebarSlot(winId, slotId, renderFn),
+      unmountTitlebarSlot: (slotId) => this.unmountTitlebarSlot(winId, slotId),
+      setWindowDrawer: (el, opts) => this.setWindowDrawer(winId, el, opts),
+      toggleWindowDrawer: (forceOpen) =>
+        this.toggleWindowDrawer(winId, forceOpen),
+      isWindowDrawerOpen: () => this.isWindowDrawerOpen(winId),
+      popOut: (opts) => this.popOut(winId, opts),
+      redock: () => this.redock(winId),
+      isPoppedOut: () => this.isPoppedOut(winId),
     };
   }
 
@@ -3263,6 +4070,16 @@ export class XWindowManager extends EventTarget {
         'aria-label',
         `Move ${title}. Use arrow keys to reposition or press Enter for position menu.`
       );
+    }
+    if (win.buttons.popout) {
+      const popped = Boolean(win.pip);
+      win.buttons.popout.textContent = popped ? '[v]' : '[^]';
+      win.buttons.popout.title = popped ? 'Redock window' : 'Pop out window';
+      win.buttons.popout.setAttribute(
+        'aria-label',
+        `${popped ? 'Redock' : 'Pop out'} ${title}`
+      );
+      win.buttons.popout.disabled = !popped && !this.canPopOut();
     }
     if (win.buttons.min) {
       win.buttons.min.title = 'Minimize';
@@ -3316,7 +4133,13 @@ export class XWindowManager extends EventTarget {
         const btn = e.target.closest('[data-act]');
         if (!btn) return;
         const act = btn.dataset.act;
-        if (act === 'min') {
+        if (act === 'popout') {
+          if (this.isPoppedOut(state.id)) {
+            this.redock(state.id);
+          } else if (this.canPopOut()) {
+            void this.popOut(state.id).catch(() => {});
+          }
+        } else if (act === 'min') {
           this.setMode(state.id, 'minimized');
         } else if (act === 'max') {
           this.toggleMaximize(state.id);
@@ -3336,7 +4159,7 @@ export class XWindowManager extends EventTarget {
     header.addEventListener(
       'dblclick',
       (e) => {
-        if (e.target.closest('[data-act]')) return;
+        if (e.target.closest('[data-act], [data-xwm-slot]')) return;
         this.toggleMaximize(state.id);
       },
       { signal: ac.signal }
@@ -3420,7 +4243,7 @@ export class XWindowManager extends EventTarget {
       (e) => {
         if (e.button !== 0 || !win.app.draggable) return;
         const interactive = e.target.closest(
-          'button, input, select, textarea, a, [data-act]'
+          'button, input, select, textarea, a, [data-act], [data-xwm-slot]'
         );
         const startedOnHandle = Boolean(
           dragHandle &&
@@ -3762,6 +4585,22 @@ export class XWindowManager extends EventTarget {
       { label: 'Tile All', run: () => this.tileWindows('grid') },
     ];
 
+    if (
+      win.app.popOutable &&
+      (this.isPoppedOut(win.state.id) || this.canPopOut())
+    ) {
+      actions.push({
+        label: this.isPoppedOut(win.state.id) ? 'Redock' : 'Pop Out',
+        run: () => {
+          if (this.isPoppedOut(win.state.id)) {
+            this.redock(win.state.id);
+          } else {
+            void this.popOut(win.state.id).catch(() => {});
+          }
+        },
+      });
+    }
+
     const items = actions.map((action) => {
       const btn = doc.createElement('button');
       btn.type = 'button';
@@ -3816,6 +4655,96 @@ export class XWindowManager extends EventTarget {
     menuEl.remove();
     handleEl?.setAttribute('aria-expanded', 'false');
     this.#openDockMenu = null;
+  }
+
+  #seedWindowAtoms(win, app, overrides = {}) {
+    const persistedKeys = new Set(
+      Array.isArray(overrides.persistedAtomKeys)
+        ? overrides.persistedAtomKeys.filter(
+            (k) => typeof k === 'string' && k.length > 0
+          )
+        : []
+    );
+
+    const seedSource = (source) => {
+      if (!source || typeof source !== 'object') return;
+      for (const [key, value] of Object.entries(source)) {
+        if (!key) continue;
+        const persist =
+          key.startsWith(ATOM_PERSIST_PREFIX) || persistedKeys.has(key);
+        win.atoms.set(key, { value, persist });
+      }
+    };
+
+    seedSource(app.defaultAtoms);
+    seedSource(overrides.atoms);
+  }
+
+  #mirrorStylesToDocument(sourceDoc, targetDoc) {
+    const targetHead = targetDoc?.head;
+    if (!sourceDoc || !targetHead) return;
+
+    const nodes = sourceDoc.querySelectorAll?.(
+      'link[rel="stylesheet"], style'
+    );
+    if (nodes) {
+      for (const node of nodes) {
+        const tag = node.tagName?.toLowerCase?.();
+        if (tag === 'link') {
+          const href = node.getAttribute?.('href') || node.href;
+          if (!href) continue;
+          const link = targetDoc.createElement('link');
+          link.setAttribute('rel', 'stylesheet');
+          try {
+            const resolvedHref = sourceDoc.baseURI
+              ? new URL(href, sourceDoc.baseURI).href
+              : href;
+            link.setAttribute('href', resolvedHref);
+          } catch {
+            link.setAttribute('href', href);
+          }
+          const media = node.getAttribute?.('media');
+          if (media) link.setAttribute('media', media);
+          targetHead.appendChild(link);
+        } else if (tag === 'style') {
+          const style = targetDoc.createElement('style');
+          style.textContent = node.textContent || '';
+          const media = node.getAttribute?.('media');
+          if (media) style.setAttribute('media', media);
+          targetHead.appendChild(style);
+        }
+      }
+    }
+
+    try {
+      const sheets = sourceDoc.styleSheets;
+      if (sheets && sheets.length) {
+        for (const sheet of sheets) {
+          try {
+            if (sheet.href) continue;
+            const ownerNode = sheet.ownerNode;
+            if (
+              ownerNode?.tagName?.toLowerCase?.() === 'style' &&
+              ownerNode.textContent?.trim()
+            ) {
+              continue;
+            }
+            const rules = [...(sheet.cssRules || [])]
+              .map((r) => r.cssText)
+              .join('\n');
+            if (rules) {
+              const extraStyle = targetDoc.createElement('style');
+              extraStyle.textContent = rules;
+              targetHead.appendChild(extraStyle);
+            }
+          } catch {
+            // Ignore cross-origin SecurityError when inspecting cssRules
+          }
+        }
+      }
+    } catch {
+      // Ignore environments without styleSheets support
+    }
   }
 
   #recordAppRect(win) {
@@ -5882,6 +6811,20 @@ export class XWindowManager extends EventTarget {
       });
     }
 
+    if (win.app.popOutable && (this.isPoppedOut(winId) || this.canPopOut())) {
+      items.push({
+        id: this.isPoppedOut(winId) ? 'redock' : 'popout',
+        label: this.isPoppedOut(winId) ? 'Redock Window' : 'Pop Out Window',
+        onSelect: () => {
+          if (this.isPoppedOut(winId)) {
+            this.redock(winId);
+          } else {
+            void this.popOut(winId).catch(() => {});
+          }
+        },
+      });
+    }
+
     items.push(
       { type: 'separator' },
       {
@@ -6098,7 +7041,7 @@ export class XWindowManager extends EventTarget {
         const target =
           rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
         if (!target) return;
-        if (target.closest?.('.xwm-body')) {
+        if (target.closest?.('.xwm-body, .xwm-drawer')) {
           this.closeContextMenu(false);
           return;
         }
