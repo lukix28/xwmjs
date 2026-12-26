@@ -17,6 +17,7 @@
 | **OS Pop-Out & Multi-Display** | Live-DOM `documentPictureInPicture` window detachment/redock with style sync + `getDisplays()` introspection |
 | **V3 Workspaces & EWMH Chrome** | Virtual workspaces (1–9), sticky windows, shading, `alwaysOnTop` z-bands, `transientFor` hierarchies, frameless CSD |
 | **Shortcuts, IPC & Tiling** | Global `XGrabKey` router (`Alt+Tab` MRU HUD), `MessageChannel` iframe bridge, Master-Stack & BSP auto-tiling |
+| **WebAssembly App Engine (`xappjs`)** | Drop-in [`xapp.js`](./xapp.js) + [`xapp.css`](./xapp.css) hosting C→WASM apps with pause/fullscreen, memory freeing on close & saved state restore ([`wasm-desktop.html`](./examples/wasm-desktop.html), [`doc/xappjs.md`](./doc/xappjs.md)) |
 | **Security** | Zero `innerHTML` / `outerHTML` / `eval` sinks anywhere — 100% Trusted Types & strict-CSP safe |
 | **Human & Agent Ergonomics** | Dual initialization (`createDesktop` + Bring-Your-Own-DOM), [`xwm.d.ts`](./xwm.d.ts), [`llms.txt`](./llms.txt), [`./doc/`](./doc/README.md), `getSnapshot()` |
 

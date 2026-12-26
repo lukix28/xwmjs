@@ -1,6 +1,6 @@
 {
   "name": "xwmjs",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Zero-dependency, compositor-accelerated X-Window desktop manager library for Vanilla ES Modules.",
   "type": "module",
   "license": "MIT",
@@ -26,6 +26,17 @@
       "default": "./xwm.js"
     },
     "./xwm.css": "./xwm.css",
+    "./xapp": {
+      "types": "./xapp.d.ts",
+      "import": "./xapp.js",
+      "default": "./xapp.js"
+    },
+    "./xapp.js": {
+      "types": "./xapp.d.ts",
+      "import": "./xapp.js",
+      "default": "./xapp.js"
+    },
+    "./xapp.css": "./xapp.css",
     "./css": "./xwm.css",
     "./styles.css": "./xwm.css",
     "./package.json": "./package.json"
@@ -34,6 +45,10 @@
     "xwm.js",
     "xwm.css",
     "xwm.d.ts",
+    "xapp.js",
+    "xapp.css",
+    "xapp.d.ts",
+    "apps/",
     "server.js",
     "llms.txt",
     "README.md",
@@ -53,7 +68,7 @@
     "dashboard"
   ],
   "scripts": {
-    "test": "node --test test/xwm.test.js test/server.test.js",
+    "test": "node --test test/xwm.test.js test/server.test.js test/xapp.test.js",
     "serve": "node server.js"
   }
 }

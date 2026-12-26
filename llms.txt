@@ -151,3 +151,13 @@ win.setWindowDrawer(bar, { open: true });
 - Do NOT set `overflow` on `.xwm-window` (breaks exterior resize handles and dock menu); scroll inside `.xwm-body` only.
 - Do NOT mutate `--xwm-x`/`--xwm-y`/`--xwm-w`/`--xwm-h` directly in JS; call `wm.setRect(winId, rect)` or `ctx.setRect(rect)` so clamped state, `onResize`, events, and persistence stay consistent.
 - Do NOT use `innerHTML` for untrusted app titles/content; `xwm.js` guarantees zero HTML string parsing.
+
+## 7. `xappjs` WebAssembly App Engine (`xapp.js`, `xapp.css`, `xapp.d.ts`)
+- Import: `import { createAppHost, XAppHost, encodeBytesBase64, decodeBytesBase64 } from './xapp.js';` + `<link rel="stylesheet" href="./xapp.css" />`
+- Register: `host.registerWasmApp({ id, title, wasmUrl|wasmBytes|loadWasm, width, height, pixelated, allowAudio, onControlPanel, serializeState, deserializeState })`
+- Lifecycle API: `host.getInstance(id)`, `host.getRunningApps()`, `host.getMetrics()`, `host.pause(id)`, `host.resume(id)`, `host.togglePause(id)`, `host.enterFullscreen(id)`, `host.exitFullscreen(id)`, `host.toggleFullscreen(id)`, `host.saveState(id)`, `host.loadSavedState(appId)`, `host.hasSavedState(appId)`, `host.clearSavedState(appId)`, `host.resetApp(id)`, `host.destroy()`
+- Events (`host.on(ev, fn)`): `app:start`, `app:pause`, `app:resume`, `app:fullscreen`, `app:state-save`, `app:state-restore`, `app:close`, `metrics:change`
+- `xapp_abi_v1` imports (`env`): `xapp_rand`, `xapp_now`, `xapp_sin`, `xapp_cos`, `xapp_sqrt`, `xapp_atan2`, `xapp_pow`, `xapp_floor`, `xapp_log`, `xapp_beep(freq, durMs, waveType, vol)` + minimal `wasi_snapshot_preview1` stubs.
+- `xapp_abi_v1` exports: `memory`, `xapp_init(w,h)`, `xapp_reset()`, `xapp_step(dtMs)`, `xapp_render()`, `xapp_on_key(code, down)`, `xapp_on_pointer(x,y,btn,type)`, `xapp_get_framebuffer_ptr()`, `xapp_get_framebuffer_width()`, `xapp_get_framebuffer_height()`, `xapp_get_state_ptr()`, `xapp_get_state_size()`, `xapp_load_state(ptr,len)`, optional `xapp_pause()`, `xapp_resume()`, `xapp_resize(w,h)`.
+- Emscripten 3.1.6 build flag: `emcc app.c -O3 --no-entry -sSTANDALONE_WASM -sERROR_ON_UNDEFINED_SYMBOLS=0 -sINITIAL_MEMORY=1048576 -sTOTAL_STACK=65536 -o app.wasm`
+- Bundled showcase: `examples/wasm-desktop.html` with `apps/voxel-breakout/`, `apps/life-lab/`, `apps/mandelbrot-explorer/`, `apps/synth-sequencer/` and guide `doc/xappjs.md`.

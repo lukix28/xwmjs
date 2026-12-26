@@ -25,6 +25,18 @@ import {
   type WindowHandle,
   type WorkspaceConfig,
 } from '../xwm.js';
+import {
+  createAppHost,
+  XAppHost,
+  XAPP_VERSION,
+  XAPP_STORAGE_VERSION,
+  encodeBytesBase64,
+  decodeBytesBase64,
+  type WasmAppDefinition,
+  type WasmAppRuntime,
+  type XAppHostOptions,
+  type XAppMetrics,
+} from '../xapp.js';
 
 interface EditorProps {
   initialPath: string;
@@ -275,6 +287,40 @@ detachIframe();
 offWs();
 offIpc();
 offLayoutMode();
+
+const xappOpts: XAppHostOptions = {
+  storageKey: 'xapp_tc',
+  autoPauseOnMinimize: true,
+  autoPauseOnWorkspaceHide: true,
+  autoPauseOnTabHide: true,
+  cacheModules: true,
+};
+const host: XAppHost = createAppHost(wm, xappOpts);
+const wasmDef: WasmAppDefinition = {
+  id: 'tc-wasm',
+  title: 'TypeCheck WASM',
+  wasmUrl: './demo.wasm',
+  width: 320,
+  height: 240,
+  onControlPanel(panelEl, rt: WasmAppRuntime) {
+    void panelEl;
+    void rt.memoryBytes;
+  },
+};
+host.registerWasmApp(wasmDef);
+const xappMetrics: XAppMetrics = host.getMetrics();
+const offXapp = host.on('app:close', (ev) => {
+  void ev.detail.freedBytes;
+});
+const b64: string = encodeBytesBase64(new Uint8Array([1, 2, 3]));
+const raw: Uint8Array = decodeBytesBase64(b64);
+offXapp();
+host.destroy();
+void XAPP_VERSION;
+void XAPP_STORAGE_VERSION;
+void xappMetrics;
+void raw;
+
 void wsCount;
 void activeWs;
 void children;

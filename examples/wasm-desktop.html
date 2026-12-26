@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>xwmjs + xappjs — WebAssembly Desktop</title>
+  <link rel="stylesheet" href="../xwm.css" />
+  <link rel="stylesheet" href="../xapp.css" />
+  <style>
+    .xapp-mon-root {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px;
+      font-family: var(--xwm-font-mono, monospace);
+      font-size: 12px;
+      color: var(--xwm-text, #e8edf2);
+      height: 100%;
+      box-sizing: border-box;
+      overflow: auto;
+    }
+    .xapp-mon-cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .xapp-mon-card {
+      padding: 8px 10px;
+      border: 1px solid var(--xwm-border-strong, #3c4654);
+      background: var(--xwm-surface-alt, rgba(255, 255, 255, 0.03));
+    }
+    .xapp-mon-label {
+      font-size: 10px;
+      opacity: 0.72;
+      letter-spacing: 0.06em;
+    }
+    .xapp-mon-value {
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .xapp-mon-section-title {
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      opacity: 0.75;
+      border-bottom: 1px solid var(--xwm-border, #2b3440);
+      padding-bottom: 4px;
+    }
+    .xapp-mon-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .xapp-mon-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border: 1px solid var(--xwm-border, #2b3440);
+    }
+    .xapp-mon-row-meta {
+      font-size: 11px;
+      opacity: 0.85;
+    }
+    .xapp-mon-btns {
+      display: inline-flex;
+      gap: 4px;
+    }
+    .xapp-mon-btns .xwm-btn {
+      padding: 2px 6px;
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .xapp-mon-empty {
+      font-size: 11px;
+      opacity: 0.65;
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import { createDesktop } from '../xwm.js';
+    import { createAppHost } from '../xapp.js';
+    import { registerVoxelBreakout } from '../apps/voxel-breakout/app.js';
+    import { registerLifeLab } from '../apps/life-lab/app.js';
+    import { registerMandelbrotExplorer } from '../apps/mandelbrot-explorer/app.js';
+    import { registerSynthSequencer } from '../apps/synth-sequencer/app.js';
+
+    function formatKB(bytes) {
+      if (!bytes || bytes <= 0) return '0 KB';
+      if (bytes < 1024) return `${bytes} B`;
+      const kb = bytes / 1024;
+      return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.round(kb)} KB`;
+    }
+
+    const wm = createDesktop(document.body, {
+      theme: 'dark',
+      design: 'industrial',
+      storageKey: 'xwm_wasm_desktop_v1',
+      workspaces: { count: 2, showPager: true, labels: ['APPS', 'LAB'] },
+      trayBadges: [
+        { label: 'WASM', telemetryKey: 'wasmApps', initialValue: '0' },
+        { label: 'MEM', telemetryKey: 'wasmMem', initialValue: '0 KB' },
+        { label: 'FREED', telemetryKey: 'wasmFreed', initialValue: '0' },
+      ],
+      defaultApps: ['wasm:monitor', 'wasm:voxel-breakout', 'wasm:life-lab'],
+    });
+
+    const host = createAppHost(wm, {
+      storageKey: 'xapp_wasm_desktop_v1',
+      autoPauseOnMinimize: true,
+      autoPauseOnWorkspaceHide: true,
+      autoPauseOnTabHide: true,
+      cacheModules: true,
+    });
+
+    registerVoxelBreakout(host);
+    registerLifeLab(host);
+    registerMandelbrotExplorer(host);
+    registerSynthSequencer(host);
+
+    // Classic desktop navigation link back to main XWM showcase
+    wm.registerApp({
+      id: 'xwm:classic-link',
+      title: 'Full Desktop',
+      category: 'SYSTEM',
+      singleton: true,
+      defaultRect: { x: 240, y: 180, w: 360, h: 160 },
+      onMount(body) {
+        const wrap = document.createElement('div');
+        wrap.className = 'xapp-mon-root';
+        const p = document.createElement('p');
+        p.textContent = 'Switch back to the main xwmjs system showcase:';
+        const a = document.createElement('a');
+        a.href = './full-desktop.html';
+        a.className = 'xwm-btn';
+        a.textContent = 'OPEN FULL-DESKTOP.HTML';
+        a.style.alignSelf = 'flex-start';
+        a.style.textDecoration = 'none';
+        a.style.padding = '6px 12px';
+        wrap.append(p, a);
+        body.appendChild(wrap);
+      },
+    });
+
+    // Live WASM Resource & Persistence Monitor
+    wm.registerApp({
+      id: 'wasm:monitor',
+      title: 'WASM Resource Monitor',
+      category: 'SYSTEM',
+      singleton: true,
+      defaultRect: { x: 1020, y: 36, w: 320, h: 520 },
+      onMount(body, ctx) {
+        const root = document.createElement('div');
+        root.className = 'xapp-mon-root';
+
+        const cards = document.createElement('div');
+        cards.className = 'xapp-mon-cards';
+        const mkCard = (label) => {
+          const card = document.createElement('div');
+          card.className = 'xapp-mon-card';
+          const l = document.createElement('div');
+          l.className = 'xapp-mon-label';
+          l.textContent = label;
+          const v = document.createElement('div');
+          v.className = 'xapp-mon-value';
+          v.textContent = '0';
+          card.append(l, v);
+          cards.appendChild(card);
+          return v;
+        };
+
+        const valActive = mkCard('ACTIVE INSTANCES');
+        const valMem = mkCard('WASM MEMORY');
+        const valFreed = mkCard('FREED INSTANCES');
+        const valSaved = mkCard('SAVED STATES');
+
+        const launchTitle = document.createElement('div');
+        launchTitle.className = 'xapp-mon-section-title';
+        launchTitle.textContent = 'QUICK LAUNCH';
+        const launchRow = document.createElement('div');
+        launchRow.className = 'xapp-mon-btns';
+        launchRow.style.flexWrap = 'wrap';
+        for (const [appId, label] of [
+          ['wasm:voxel-breakout', 'Breakout'],
+          ['wasm:life-lab', 'Life Lab'],
+          ['wasm:mandelbrot-explorer', 'Mandelbrot'],
+          ['wasm:synth-sequencer', 'Synth'],
+        ]) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'xwm-btn';
+          b.textContent = label;
+          b.addEventListener('click', () => wm.open(appId));
+          launchRow.appendChild(b);
+        }
+
+        const runTitle = document.createElement('div');
+        runTitle.className = 'xapp-mon-section-title';
+        runTitle.textContent = 'RUNNING WASM INSTANCES';
+        const runList = document.createElement('div');
+        runList.className = 'xapp-mon-list';
+
+        const savedTitle = document.createElement('div');
+        savedTitle.className = 'xapp-mon-section-title';
+        savedTitle.textContent = 'PERSISTED APP STATES';
+        const savedList = document.createElement('div');
+        savedList.className = 'xapp-mon-list';
+
+        root.append(cards, launchTitle, launchRow, runTitle, runList, savedTitle, savedList);
+        body.appendChild(root);
+
+        const render = () => {
+          const m = host.getMetrics();
+          valActive.textContent = String(m.activeInstances);
+          valMem.textContent = formatKB(m.totalWasmMemoryBytes);
+          valFreed.textContent = String(m.freedInstancesCount);
+          valSaved.textContent = String(m.savedStateApps.length);
+
+          wm.pushTelemetry('wasmApps', String(m.activeInstances));
+          wm.pushTelemetry('wasmMem', formatKB(m.totalWasmMemoryBytes));
+          wm.pushTelemetry('wasmFreed', String(m.freedInstancesCount));
+
+          runList.replaceChildren();
+          if (m.instances.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'xapp-mon-empty';
+            empty.textContent = '0 active instances — all WASM memory freed.';
+            runList.appendChild(empty);
+          } else {
+            for (const inst of m.instances) {
+              const row = document.createElement('div');
+              row.className = 'xapp-mon-row';
+              const info = document.createElement('div');
+              const name = document.createElement('div');
+              name.textContent = inst.title;
+              const meta = document.createElement('div');
+              meta.className = 'xapp-mon-row-meta';
+              meta.textContent = `${inst.status.toUpperCase()} · ${formatKB(inst.memoryBytes)} · ${inst.fps} FPS`;
+              info.append(name, meta);
+
+              const btns = document.createElement('div');
+              btns.className = 'xapp-mon-btns';
+              const pBtn = document.createElement('button');
+              pBtn.type = 'button';
+              pBtn.className = 'xwm-btn';
+              pBtn.textContent = inst.paused ? 'Resume' : 'Pause';
+              pBtn.addEventListener('click', () => host.togglePause(inst.winId));
+
+              const fBtn = document.createElement('button');
+              fBtn.type = 'button';
+              fBtn.className = 'xwm-btn';
+              fBtn.textContent = 'FS';
+              fBtn.addEventListener('click', () => host.toggleFullscreen(inst.winId));
+
+              const cBtn = document.createElement('button');
+              cBtn.type = 'button';
+              cBtn.className = 'xwm-btn';
+              cBtn.textContent = 'Close';
+              cBtn.addEventListener('click', () => wm.close(inst.winId));
+
+              btns.append(pBtn, fBtn, cBtn);
+              row.append(info, btns);
+              runList.appendChild(row);
+            }
+          }
+
+          savedList.replaceChildren();
+          if (m.savedStateApps.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'xapp-mon-empty';
+            empty.textContent = 'No saved snapshots yet.';
+            savedList.appendChild(empty);
+          } else {
+            for (const s of m.savedStateApps) {
+              const row = document.createElement('div');
+              row.className = 'xapp-mon-row';
+              const info = document.createElement('div');
+              const name = document.createElement('div');
+              name.textContent = s.title;
+              const meta = document.createElement('div');
+              meta.className = 'xapp-mon-row-meta';
+              meta.textContent = `${formatKB(s.bytes)} · ${s.running ? 'OPEN' : 'FREED'}`;
+              info.append(name, meta);
+
+              const btns = document.createElement('div');
+              btns.className = 'xapp-mon-btns';
+              if (!s.running) {
+                const oBtn = document.createElement('button');
+                oBtn.type = 'button';
+                oBtn.className = 'xwm-btn';
+                oBtn.textContent = 'Restore';
+                oBtn.addEventListener('click', () => wm.open(s.appId));
+                btns.appendChild(oBtn);
+              }
+              const rBtn = document.createElement('button');
+              rBtn.type = 'button';
+              rBtn.className = 'xwm-btn';
+              rBtn.textContent = 'Reset';
+              rBtn.addEventListener('click', () => host.resetApp(s.appId));
+              btns.appendChild(rBtn);
+              row.append(info, btns);
+              savedList.appendChild(row);
+            }
+          }
+        };
+
+        const unsub = host.on('metrics:change', render);
+        const timer = setInterval(render, 1000);
+        ctx.onDestroy(() => {
+          unsub();
+          clearInterval(timer);
+        });
+        render();
+      },
+    });
+
+    // Expose on window for interactive debugging and E2E inspection
+    window.__xwm = wm;
+    window.__xapp = host;
+
+    host.on('metrics:change', (ev) => {
+      const m = ev.detail;
+      wm.pushTelemetry('wasmApps', String(m.activeInstances));
+      wm.pushTelemetry('wasmMem', formatKB(m.totalWasmMemoryBytes));
+      wm.pushTelemetry('wasmFreed', String(m.freedInstancesCount));
+    });
+
+    // Boot default desktop (restoring saved layout if present)
+    wm.restoreLayout(['wasm:monitor', 'wasm:voxel-breakout', 'wasm:life-lab']);
+  </script>
+</body>
+</html>
